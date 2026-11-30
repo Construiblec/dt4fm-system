@@ -1,6 +1,18 @@
-import { Injectable } from '@nestjs/common';
-import { AxiosRequestConfig } from 'axios';
+import {
+  Injectable,
+  Logger,
+  ServiceUnavailableException,
+} from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { AxiosRequestConfig, isAxiosError } from 'axios';
 import { OpenmaintClient } from './openmaint.client';
+
+/**
+ * openMAINT bloquea una cuenta con 5 fallos de clave en 60 s, y cada intento
+ * con la cuenta bloqueada cuenta otra vez. Más de 60 s entre intentos deja que
+ * se desbloquee sola.
+ */
+const SERVICE_LOGIN_COOLDOWN_MS = 90_000;
 
 /**
  * Datos de sesión que devuelven `/sessions` (POST, PUT y GET). `role` es el
@@ -22,7 +34,14 @@ export type OpenmaintSessionResponse = { data?: OpenmaintSession };
 
 @Injectable()
 export class OpenmaintAuthService {
-  constructor(private readonly client: OpenmaintClient) {}
+  private readonly logger = new Logger(OpenmaintAuthService.name);
+  private serviceLogin: Promise<OpenmaintSessionResponse> | null = null;
+  private serviceBlockedUntil = 0;
+
+  constructor(
+    private readonly client: OpenmaintClient,
+    private readonly configService: ConfigService,
+  ) {}
 
   /**
    * Autentica contra openMAINT. `role` es opcional: sin él CMDBuild emite la
@@ -31,6 +50,10 @@ export class OpenmaintAuthService {
    *
    * La respuesta trae `availableRoles` con **todos** los grupos de la cuenta,
    * así que la lista de roles no necesita ninguna llamada extra.
+   *
+   * Con las credenciales del `.env` (la cuenta de servicio), los logins
+   * simultáneos comparten uno solo, y tras un rechazo no se vuelve a intentar
+   * en 90 s. Los logins de personas no se frenan: no se repiten solos.
    */
   async login(
     username: string,
@@ -38,14 +61,60 @@ export class OpenmaintAuthService {
     role?: string,
     config?: AxiosRequestConfig,
   ): Promise<OpenmaintSessionResponse> {
-    const body = { username, password, ...(role ? { role } : {}) };
+    // Por la clave y no solo el usuario: un intento fallido desde el login de
+    // la app con el usuario de servicio no debe dejar sin sesión al backend.
+    const isServiceAccount =
+      !role &&
+      username ===
+        (this.configService.get<string>('OPENMAINT_USERNAME') ?? '') &&
+      password === (this.configService.get<string>('OPENMAINT_PASSWORD') ?? '');
 
+    if (!isServiceAccount) {
+      return this.createSession(
+        { username, password, ...(role ? { role } : {}) },
+        config,
+      );
+    }
+
+    if (Date.now() < this.serviceBlockedUntil) {
+      throw new ServiceUnavailableException(
+        `openMAINT rechazó la cuenta de servicio; no se reintenta hasta las ${this.blockedUntilText()}`,
+      );
+    }
+
+    this.serviceLogin ??= this.createSession({ username, password }, config)
+      .catch((error: unknown) => {
+        // Cualquier respuesta, no solo 401: no se sabe con qué código contesta
+        // una cuenta bloqueada. Un fallo de red no llega a openMAINT y no cuenta.
+        if (isAxiosError(error) && error.response) {
+          this.serviceBlockedUntil = Date.now() + SERVICE_LOGIN_COOLDOWN_MS;
+          this.logger.error(
+            `openMAINT rechazó el login de la cuenta de servicio (${error.response.status}): no se reintenta hasta las ${this.blockedUntilText()}. Revisa OPENMAINT_PASSWORD y si la cuenta está bloqueada.`,
+          );
+        }
+        throw error;
+      })
+      .finally(() => {
+        this.serviceLogin = null;
+      });
+
+    return this.serviceLogin;
+  }
+
+  private async createSession(
+    body: Record<string, string>,
+    config?: AxiosRequestConfig,
+  ): Promise<OpenmaintSessionResponse> {
     return (await this.client.post(
       '/sessions?scope=service&returnId=true',
       body,
       undefined,
       config,
     )) as OpenmaintSessionResponse;
+  }
+
+  private blockedUntilText(): string {
+    return new Date(this.serviceBlockedUntil).toLocaleTimeString();
   }
 
   /**
