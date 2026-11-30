@@ -89,7 +89,7 @@ export class OpenmaintAuthService {
         if (isAxiosError(error) && error.response) {
           this.serviceBlockedUntil = Date.now() + SERVICE_LOGIN_COOLDOWN_MS;
           this.logger.error(
-            `openMAINT rechazó el login de la cuenta de servicio (${error.response.status}): no se reintenta hasta las ${this.blockedUntilText()}. Revisa OPENMAINT_PASSWORD y si la cuenta está bloqueada.`,
+            `openMAINT rechazó el login de la cuenta de servicio (${error.response.status}): no se reintenta hasta las ${this.blockedUntilText()}; revisa OPENMAINT_PASSWORD y si la cuenta está bloqueada.`,
           );
         }
         throw error;
