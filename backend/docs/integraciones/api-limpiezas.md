@@ -11,6 +11,7 @@ Guía para el agente (Claude Code u otro) que usa la API y para la persona que l
 | `GET /integrations/v1/cleaning-sync` | Lectura | Estado de la sincronización con las reservas (§6) |
 | `GET /integrations/v1/cleaners` | Lectura | Operarios y sus limpiezas asignadas (§7) |
 | `GET /integrations/v1/checklists` | Lectura | Checklists asignables (§7) |
+| `GET /integrations/v1/cleaning-events` | Lectura | Eventos de ejecución: inicio, pausa, reanudación, reinicio y fin (§7) |
 | `POST /integrations/v1/cleanings` | Escritura | Crea una limpieza sin reserva: área comunal o suelta (§8) |
 | `PATCH /integrations/v1/cleanings/:id` | Escritura | Cambia la planificación de una limpieza (§8) |
 | `POST /integrations/v1/cleanings/:id/cancel` | Escritura | Cancela una limpieza abierta (§8) |
@@ -286,6 +287,37 @@ Para calcular huecos de un operario en una jornada dada:
 
 `{ data: [{ id, code, description }] }`: los que admite `checklistId`. No incluye el de supervisión. No hay listado de unidades: el `unitId` se toma de otras limpiezas.
 
+### `GET cleaning-events`
+
+Eventos de ejecución de las limpiezas en un rango: cuándo empezó, se pausó, se reanudó, se reabrió o terminó cada una. Por defecto, el día de hoy (UTC-5).
+
+| Parámetro | Valor |
+|---|---|
+| `from`, `to` | Instantes con zona, `[from, to)`. Van juntos; `to` posterior a `from` y como máximo 7 días (400 si se excede) |
+| `employeeId` | Entero ≥ 1; solo las limpiezas de ese operario |
+
+Responde `{ data, meta: { from, to } }`, con `data` de la hora más antigua a la más reciente. Cada evento:
+
+| Campo | Contenido |
+|---|---|
+| `type` | `start` (inicio), `pause`, `resume` (reanudación de una pausa), `restart` (reapertura de una limpieza terminada) o `end` |
+| `at` | Instante en UTC |
+| `precision` | `second` o `minute` |
+| `reason` | Motivo de la pausa, si se escribió (de varias líneas, solo la primera); `null` en el resto |
+| `cleaning` | `{ id, taskNumber, description, phase, unitId, unit }`, con la fase actual y la unidad como en la ficha |
+| `employee` | `{ id, name }` o `null` |
+
+`cleaning.phase`, `cleaning.unit` y `employee` son los **actuales** de la limpieza, no los de quien ejecutó el evento ni los de ese momento: si se reasignó, todos los eventos salen con el operario actual, y `employeeId` filtra por ese operario actual.
+
+- **De dónde salen.** No hay un registro de eventos: se derivan de lo guardado. `start` es el inicio real de la limpieza (al segundo) y `end`, su fin real, solo si está terminada o revisada. `pause`, `resume` y `restart` salen de la bitácora del equipo, con la hora al minuto. Una reanudación nunca repite el `start`.
+- **`end` es solo el último cierre.** Si la limpieza se reabre, su `end` desaparece (se ve el `restart`) hasta que vuelva a terminar; los cierres anteriores no se conservan.
+- **Orden.** Dentro de una limpieza, `start`, las marcas en el orden de la bitácora y `end`. Como las marcas tienen precisión de minuto, una marca del mismo minuto que el evento anterior sale con la hora de ese evento (sin segundos nuevos); el `precision` sigue siendo `minute`.
+- **Hora de las marcas.** La bitácora guarda la hora sin zona, la del servidor de la aplicación que la escribió; se interpreta en la zona del servidor de la API. Una marca con fecha u hora imposible se ignora.
+- **Limitación de la bitácora.** Conserva solo los últimos 500 caracteres, así que en una limpieza con muchas pausas pueden faltar las más antiguas. El `start` y el último `end` no dependen de ella.
+- **Qué limpiezas entran.** Las que se ejecutaron dentro del rango (empezaron antes de `to` y no terminaron antes de `from`); luego se dejan los eventos con `at` dentro del rango. Una limpieza reabierta puede traer un `start` anterior y un `restart` dentro. Para no recorrer limpiezas abandonadas, las que no tienen fin real solo entran si empezaron como mucho 7 días antes de `from`, y las canceladas sin fin real no entran: una limpieza cancelada tras iniciarse, o que lleva más de 7 días sin terminar, no aporta eventos.
+- Más de 2000 limpiezas candidatas dan 502 («Demasiadas limpiezas en el rango»): acotar el rango o filtrar por operario, sin repetir igual.
+- Caché de 30 s por rango y operario, como el resto de lecturas.
+
 ## 8. Cambios de planificación
 
 Solo con la clave de escritura, y dentro de lo que se haya autorizado a planificar. Cuerpo JSON con `Content-Type: application/json`. Estas rutas no admiten parámetros en la URL: `?dryRun=true` responde 400; `dryRun` va en el cuerpo.
@@ -459,9 +491,9 @@ $plan = @{ dryRun = $true; changes = @(
 ## 10. Límites y frescura
 
 - **Lectura: 60 peticiones por minuto** por cliente. **Escritura: 20 por minuto**, aparte (`POST cleanings`, `PATCH`, `cancel` y `plans`, también con `dryRun`). Cuentan todas, también las que fallan. Dos claves del mismo cliente y del mismo tipo comparten cupo.
-- **Caché de 30 s** en listado, ficha, `cleaners` y `checklists`: repetir antes devuelve lo mismo. Una escritura por la API la vacía, así que la lectura siguiente ya ve el cambio; los cambios hechos desde la aplicación o por la sincronización pueden tardar esos 30 s. Además, los datos de la unidad pueden tener hasta 10 min y el checklist de supervisión, hasta 5.
+- **Caché de 30 s** en listado, ficha, `cleaners`, `checklists` y `cleaning-events`: repetir antes devuelve lo mismo. Una escritura por la API la vacía, así que la lectura siguiente ya ve el cambio; los cambios hechos desde la aplicación o por la sincronización pueden tardar esos 30 s. Además, los datos de la unidad pueden tener hasta 10 min y el checklist de supervisión, hasta 5.
 - **Consultas a la vez** (entre todos los clientes): 8 de datos y 3 descargas; las de más reciben 503. No se aplica a `cleaners`, `checklists` ni a la escritura.
-- **Plazo en el servidor:** 20 s por consulta del listado, la ficha o un archivo; 45 s en `cleaners`, `checklists` y la escritura. En un lote, pasados 45 s no empieza cambios nuevos, pero termina el que esté en curso. Tiempo de espera recomendado en el cliente: 30 s para listado, ficha y archivos; 60 s para `cleaners` y `checklists`; 120 s para escribir.
+- **Plazo en el servidor:** 20 s por consulta del listado, la ficha, `cleaning-events` o un archivo; 45 s en `cleaners`, `checklists` y la escritura. En un lote, pasados 45 s no empieza cambios nuevos, pero termina el que esté en curso. Tiempo de espera recomendado en el cliente: 30 s para listado, ficha, `cleaning-events` y archivos; 60 s para `cleaners` y `checklists`; 120 s para escribir.
 
 ## 11. Errores
 
@@ -502,6 +534,7 @@ Copiar esta guía al proyecto (aquí, `docs/api-limpiezas.md`) y pegar:
 - **No escribir fuera de lo autorizado.** `PATCH` y `POST` usan `$DT4FM_WRITE_API_KEY`, para crear, planificar o cancelar: antes `dryRun`, después revisar `results` y `warnings`. Cancelar no se puede deshacer por la API.
 - Nunca imprimir las claves ni ponerlas en URL, código, commits o chat.
 - Días en UTC-5; los instantes llevan zona. Rangos `[desde, hasta)`. «Terminadas ayer» = `endedFrom`/`endedTo`, no `date`. Las limpiezas sin planificar se buscan con `checkoutDate` y `assigned=false`, no con `plannedFrom/To`.
+- Los eventos de ejecución se leen con `GET cleaning-events` (rango máximo de 7 días); vienen de la bitácora al minuto y pueden faltar pausas antiguas.
 - Seguir `meta.nextOffset` hasta `null`. Un 5xx o un `warnings` de lectura no significa «no hay datos»: informarlo.
 - En los cambios, campo ausente = sin cambio y `null` = borrar. Ante 502, 504 o sin respuesta al escribir, releer antes de repetir.
 - Crear (`POST cleanings`) solo para áreas comunales o limpiezas sueltas, sin reserva. Enviar una `Idempotency-Key` propia por limpieza; sin `unitId`, el lugar va en `description`. Tras un 502 o un 504, comprobar si existe antes de repetir.

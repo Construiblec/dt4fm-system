@@ -618,6 +618,14 @@ export class CleaningTasksOpenmaintService {
       plannedFrom?: string;
       /** Planificadas antes de este instante, excluido (ISO). */
       plannedTo?: string;
+      /** Empezaron antes de este instante, excluido (ISO). */
+      startedTo?: string;
+      /** Empezaron desde este instante, incluido (ISO). */
+      startedFrom?: string;
+      /** `true` = sin fin real (no terminadas o reabiertas). */
+      unfinished?: boolean;
+      /** Nombre de una fase que se deja fuera. */
+      excludePhase?: string;
       employeeId?: number;
       unitId?: number;
       checkoutDate?: string;
@@ -637,6 +645,10 @@ export class CleaningTasksOpenmaintService {
         endedTo,
         plannedFrom,
         plannedTo,
+        startedTo,
+        startedFrom,
+        unfinished,
+        excludePhase,
         employeeId,
         unitId,
         checkoutDate,
@@ -711,6 +723,44 @@ export class CleaningTasksOpenmaintService {
             operator: 'less',
             value: [new Date(plannedTo).toISOString()],
           },
+        });
+      }
+
+      if (startedTo) {
+        conditions.push({
+          simple: {
+            attribute: 'ActualStartTime',
+            operator: 'less',
+            value: [new Date(startedTo).toISOString()],
+          },
+        });
+      }
+
+      if (startedFrom) {
+        conditions.push({
+          simple: {
+            attribute: 'ActualStartTime',
+            operator: 'greater',
+            value: [
+              new Date(new Date(startedFrom).getTime() - 1).toISOString(),
+            ],
+          },
+        });
+      }
+
+      if (excludePhase) {
+        conditions.push({
+          simple: {
+            attribute: 'phase',
+            operator: 'notequal',
+            value: excludePhase,
+          },
+        });
+      }
+
+      if (unfinished) {
+        conditions.push({
+          simple: { attribute: 'ActualEndTime', operator: 'isnull' },
         });
       }
 

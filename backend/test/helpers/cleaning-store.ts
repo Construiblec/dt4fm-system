@@ -105,10 +105,34 @@ export class CleaningStore {
     }));
     implement(
       gateway.getAllTasks,
-      ({ phase, assigned, checkoutDate, employeeId, limit, offset }: any) => {
+      ({
+        phase,
+        assigned,
+        checkoutDate,
+        employeeId,
+        startedTo,
+        startedFrom,
+        excludePhase,
+        unfinished,
+        endedFrom,
+        limit,
+        offset,
+      }: any) => {
+        const at = (value: unknown) => Date.parse(String(value));
         const all = [...this.cards.values()]
           .filter(
             (card) =>
+              (!startedTo ||
+                (card.ActualStartTime &&
+                  at(card.ActualStartTime) < at(startedTo))) &&
+              (!startedFrom ||
+                (card.ActualStartTime &&
+                  at(card.ActualStartTime) >= at(startedFrom))) &&
+              (!excludePhase || card._phase_description !== excludePhase) &&
+              (!unfinished || !card.ActualEndTime) &&
+              (!endedFrom ||
+                (card.ActualEndTime &&
+                  at(card.ActualEndTime) >= at(endedFrom))) &&
               (!phase || card._phase_description === phase) &&
               (assigned === undefined ||
                 (card.Employee !== null) === assigned) &&

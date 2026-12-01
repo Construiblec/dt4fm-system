@@ -73,6 +73,25 @@ export type CleaningReadItem = {
   warnings: CleaningReadWarning[];
 };
 
+export type CleaningEvent = {
+  type: 'start' | 'pause' | 'resume' | 'restart' | 'end';
+  /** ISO UTC. */
+  at: string;
+  /** Las marcas de la bitácora llevan la hora sin segundos. */
+  precision: 'second' | 'minute';
+  /** Solo en las pausas, si se escribió. */
+  reason: string | null;
+  cleaning: {
+    id: number;
+    taskNumber: string | null;
+    description: string | null;
+    phase: string;
+    unitId: number | null;
+    unit: CleaningReadUnit | null;
+  };
+  employee: CleaningReadPerson | null;
+};
+
 export type CleaningReadAttachment = {
   id: string;
   fileName: string | null;
@@ -139,6 +158,12 @@ export interface CleaningReadContract {
   /** Como en el listado, recién leída. */
   item(id: number): Promise<CleaningReadItem>;
   detail(id: number): Promise<CleaningReadDetail>;
+  /** Eventos con `at` en [from, to), de la más antigua a la más reciente. */
+  events(range: {
+    from: string;
+    to: string;
+    employeeId?: number;
+  }): Promise<CleaningEvent[]>;
   attachment(id: number, attachmentId: string): Promise<CleaningReadFile>;
   findingPhoto(
     id: number,
