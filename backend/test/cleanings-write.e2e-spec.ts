@@ -215,7 +215,6 @@ describe('API de limpiezas: escritura (e2e)', () => {
       for (const [method, path] of [
         ['put', `${CLEANINGS}/${ID}`],
         ['delete', `${CLEANINGS}/${ID}`],
-        ['post', CLEANINGS],
         ['patch', `${API}/plans`],
       ] as const) {
         expect((await call(method, path, { x: 1 })).status).toBe(404);

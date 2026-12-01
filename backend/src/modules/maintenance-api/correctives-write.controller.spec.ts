@@ -13,12 +13,14 @@ import { Test } from '@nestjs/testing';
 import type { Server } from 'http';
 import request from 'supertest';
 import { validationPipeOptions } from '../../config/validation.config';
+import { IdempotencyService } from '../integrations-api/idempotency.service';
 import { MaintenanceCacheService } from '../integrations-api/maintenance-cache.service';
 import type { MaintenancePlanningContract } from '../maintenance-supervision/maintenance-integration.types';
 import { MaintenancePlanningService } from '../maintenance-supervision/maintenance-planning.service';
 import { MaintenanceReadService } from '../maintenance-supervision/maintenance-read.service';
 import { RateLimiterService } from '../password-recovery/rate-limiter.service';
 import { CorrectivesApiController } from './correctives-api.controller';
+import { CorrectivesCreationService } from './correctives-creation.service';
 import { CorrectivesWriteController } from './correctives-write.controller';
 
 const READ = 'r'.repeat(32);
@@ -27,11 +29,19 @@ const BASE = '/integrations/v1/correctives';
 const ONE = `${BASE}/7`;
 const CANCEL = `${ONE}/cancel`;
 const PLANS = `${BASE}/plans`;
+const NEW_CORRECTIVE = {
+  buildingId: 3,
+  categoryId: 10,
+  subcategoryId: 11,
+  notes: 'Fuga en el baño',
+};
 
 describe('CorrectivesWriteController', () => {
   let app: INestApplication;
   let planning: Record<keyof MaintenancePlanningContract, jest.Mock>;
   let detail: jest.Mock;
+  let creation: { create: jest.Mock };
+  let idempotency: { run: jest.Mock };
 
   const send = (method: 'patch' | 'post', path: string, key = WRITE) =>
     request(app.getHttpServer() as Server)
@@ -72,6 +82,25 @@ describe('CorrectivesWriteController', () => {
       batch: jest.fn().mockResolvedValue([]),
     };
     detail = jest.fn().mockResolvedValue({ id: 7 });
+    creation = {
+      create: jest.fn().mockResolvedValue({
+        id: 7,
+        result: 'created',
+        warnings: [],
+        data: { id: 7 },
+      }),
+    };
+    idempotency = {
+      run: jest.fn(
+        async (
+          _client: string,
+          _key: string | undefined,
+          _route: string,
+          _body: unknown,
+          action: (markSent: () => void) => Promise<unknown>,
+        ) => ({ replayed: false, value: await action(jest.fn()) }),
+      ),
+    };
 
     const env: Record<string, string> = {
       INTEGRATIONS_READ_API_KEYS: `lector:${READ}`,
@@ -84,6 +113,8 @@ describe('CorrectivesWriteController', () => {
         { provide: RateLimiterService, useValue: { hit: () => true } },
         { provide: MaintenanceReadService, useValue: { detail } },
         { provide: MaintenancePlanningService, useValue: planning },
+        { provide: CorrectivesCreationService, useValue: creation },
+        { provide: IdempotencyService, useValue: idempotency },
         {
           provide: ConfigService,
           useValue: { get: (name: string) => env[name] },
@@ -102,6 +133,7 @@ describe('CorrectivesWriteController', () => {
     ['patch', ONE],
     ['post', CANCEL],
     ['post', PLANS],
+    ['post', BASE],
   ] as const)('%s %s exige clave de escritura', async (method, path) => {
     const res = await send(method, path, READ).send({}).expect(403);
 
@@ -263,6 +295,112 @@ describe('CorrectivesWriteController', () => {
       const res = await patch({ employeeId: 4 }).expect(status);
 
       expect((res.body as { message: string }).message).toBe(error.message);
+    });
+  });
+
+  describe('crear', () => {
+    const create = (body: object, key?: string) => {
+      const test = send('post', BASE);
+      if (key !== undefined) void test.set('Idempotency-Key', key);
+      return test.send(body);
+    };
+
+    it('201 con { data, result, warnings }, sin id, y pasa los campos y el cliente', async () => {
+      const res = await create({
+        ...NEW_CORRECTIVE,
+        notes: '  Fuga  ',
+        floorId: 2,
+        unitId: 5,
+        shortDescription: ' Otro tipo ',
+        priority: 'High',
+      }).expect(201);
+
+      expect(res.body).toEqual({
+        data: { id: 7 },
+        result: 'created',
+        warnings: [],
+      });
+      expect(res.headers['cache-control']).toBe('private, no-store');
+      expect(creation.create).toHaveBeenCalledWith(
+        {
+          ...NEW_CORRECTIVE,
+          notes: 'Fuga',
+          floorId: 2,
+          unitId: 5,
+          shortDescription: 'Otro tipo',
+          priority: 'High',
+        },
+        'editor',
+        expect.any(Function),
+      );
+    });
+
+    it.each([
+      [{ ...NEW_CORRECTIVE, buildingId: undefined }],
+      [{ ...NEW_CORRECTIVE, categoryId: undefined }],
+      [{ ...NEW_CORRECTIVE, subcategoryId: undefined }],
+      [{ ...NEW_CORRECTIVE, notes: undefined }],
+      [{ ...NEW_CORRECTIVE, notes: '  ' }],
+      [{ ...NEW_CORRECTIVE, unitId: 5, commonAreaId: 6 }],
+      [{ ...NEW_CORRECTIVE, priority: 'Urgente' }],
+      [{ ...NEW_CORRECTIVE, shortDescription: 'x'.repeat(81) }],
+      [{ ...NEW_CORRECTIVE, buildingId: '3' }],
+      [{ ...NEW_CORRECTIVE, employeeId: 4 }],
+      [{ ...NEW_CORRECTIVE, plannedStartTime: '2026-11-26T10:00:00Z' }],
+    ])('400 con %j', async (body) => {
+      const res = await create(body).expect(400);
+
+      expect(JSON.stringify(res.body)).not.toMatch(/openmaint/i);
+      expect(creation.create).not.toHaveBeenCalled();
+    });
+
+    it('400 con una Idempotency-Key inválida', async () => {
+      await create(NEW_CORRECTIVE, 'con espacios').expect(400);
+      await create(NEW_CORRECTIVE, 'x'.repeat(201)).expect(400);
+      expect(creation.create).not.toHaveBeenCalled();
+    });
+
+    it('con clave la pasa al servicio de idempotencia, con ruta y cuerpo', async () => {
+      await create(NEW_CORRECTIVE, 'abc_123-X').expect(201);
+
+      expect(idempotency.run).toHaveBeenCalledWith(
+        'editor',
+        'abc_123-X',
+        'POST /integrations/v1/correctives',
+        expect.objectContaining({ notes: NEW_CORRECTIVE.notes }),
+        expect.any(Function),
+      );
+    });
+
+    it('una repetición responde 200 con result «replayed» sin crear de nuevo', async () => {
+      idempotency.run.mockResolvedValue({
+        replayed: true,
+        value: { data: { id: 7 }, result: 'created', warnings: [] },
+      });
+
+      const res = await create(NEW_CORRECTIVE, 'k1').expect(200);
+
+      expect((res.body as { result: string }).result).toBe('replayed');
+      expect(creation.create).not.toHaveBeenCalled();
+    });
+
+    it('propaga 502 y 503', async () => {
+      creation.create.mockRejectedValue(new BadGatewayException('x'));
+      await create(NEW_CORRECTIVE).expect(502);
+
+      creation.create.mockRejectedValue(new ServiceUnavailableException('x'));
+      await create(NEW_CORRECTIVE).expect(503);
+    });
+
+    it('vacía la caché de lecturas, también con error', async () => {
+      await read();
+      await create(NEW_CORRECTIVE).expect(201);
+      await read();
+      creation.create.mockRejectedValue(new BadGatewayException('x'));
+      await create(NEW_CORRECTIVE).expect(502);
+      await read();
+
+      expect(detail).toHaveBeenCalledTimes(3);
     });
   });
 
