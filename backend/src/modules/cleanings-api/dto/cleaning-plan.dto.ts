@@ -11,6 +11,7 @@ import {
   ValidateNested,
 } from 'class-validator';
 import type {
+  CleaningCreateFields,
   CleaningPlanChange,
   CleaningPlanFields,
 } from '../../cleaning-tasks/cleaning-planning.types';
@@ -131,6 +132,66 @@ export class CleaningPlanBatchDto {
   changes: CleaningPlanChangeDto[];
 }
 
+export class CreateCleaningDto {
+  @ApiProperty({
+    type: 'string',
+    minLength: 1,
+    maxLength: 200,
+    description:
+      'Qué se limpia. Sin unitId (área comunal), incluir aquí el lugar',
+  })
+  @Trim()
+  @IsText(1, 200)
+  description: string;
+
+  @ApiProperty({
+    type: 'string',
+    format: 'date-time',
+    description: 'Inicio planeado, con zona',
+    example: '2026-11-26T10:00:00-05:00',
+  })
+  @IsInstant()
+  plannedStartTime: string;
+
+  @ApiProperty({
+    type: 'string',
+    format: 'date-time',
+    description: 'Fin planeado, posterior al inicio',
+    example: '2026-11-26T11:00:00-05:00',
+  })
+  @IsInstant()
+  @IsAfter('plannedStartTime')
+  plannedEndTime: string;
+
+  @ApiPropertyOptional({ type: 'integer', minimum: 1, description: 'Unidad' })
+  @Optional()
+  @IsPositiveInt()
+  unitId?: number;
+
+  @ApiPropertyOptional({
+    type: 'integer',
+    minimum: 1,
+    description: 'Operario del equipo de limpieza',
+  })
+  @Optional()
+  @IsPositiveInt()
+  employeeId?: number;
+
+  @ApiPropertyOptional({
+    type: 'integer',
+    minimum: 1,
+    description: 'Checklist de ejecución',
+  })
+  @Optional()
+  @IsPositiveInt()
+  checklistId?: number;
+
+  @ApiPropertyOptional({ type: 'string', maxLength: 500 })
+  @Optional()
+  @IsText(0, 500)
+  observations?: string;
+}
+
 export class CancelCleaningDto {
   @ApiProperty({ type: 'string', minLength: 1, maxLength: 500 })
   @Trim()
@@ -141,6 +202,14 @@ export class CancelCleaningDto {
 // `undefined` y `null` pasan tal cual: significan cosas distintas.
 const toUtc = (value: string | null | undefined) =>
   value ? new Date(value).toISOString() : value;
+
+export const toCreateFields = (
+  dto: CreateCleaningDto,
+): CleaningCreateFields => ({
+  ...dto,
+  plannedStartTime: toUtc(dto.plannedStartTime)!,
+  plannedEndTime: toUtc(dto.plannedEndTime)!,
+});
 
 export const toPlanFields = (
   dto: CleaningPlanFieldsDto,

@@ -90,6 +90,7 @@ Cada servicio tiene su propia instancia de openMAINT y su propia rama de Neon, a
 | `OPENMAINT_URL` | Instancia de producción | Instancia de desarrollo |
 | `OPENMAINT_USERNAME` / `OPENMAINT_PASSWORD` | Credenciales de esa instancia | Las de la suya |
 | `OPENMAINT_CLEANING_TEAM_ID` | `_id` del equipo «Auxiliar operativo» en esa instancia | El de la suya (staging: `2397132`). Sin ella, el coordinador ve a todos los empleados (internos y externos), y la API de limpiezas responde 503 al asignar un operario y al listarlos: es obligatoria para planificar por la API |
+| `OPENMAINT_INTEGRATIONS_REQUESTER_ID` | `_id` del Employee que figura como solicitante de los correctivos creados por la API de integraciones, en esa instancia | El de la suya. Sin ella, `POST /integrations/v1/correctives` responde 503 |
 | `DATABASE_URL` | Rama `production`, **con** pooler | Rama `development`, **con** pooler |
 | `DATABASE_URL_DIRECT` | Rama `production`, **sin** pooler | Rama `development`, **sin** pooler |
 | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` | Un par propio | Otro par distinto |
@@ -160,7 +161,7 @@ En este orden y en cada entorno:
 
 1. **Migraciones `1790000000000-CreateCleaningSyncCancellation` y `1790100000000-CreateCleaningSyncBaseline`, antes que el código nuevo.** Crean `cleaning_sync_cancellation`, donde la sincronización marca lo que cancela, y `cleaning_sync_baseline`, con lo último que dijo Hostaway de cada reserva. En producción la aplica el *Pre-Deploy Command* y en desarrollo el *Start Command* ([sección 2](#2-configuración-de-los-servicios-en-render)); en local, `npm run migration:run`. Sin la tabla, la sincronización no cancela ni recrea: esas reservas cuentan como fallidas en cada pasada.
 2. **Desplegar con `HOSTAWAY_SCHEDULER_ENABLED=false`** y comprobar que la versión nueva responde (`GET /health`).
-3. **Definir** `OPENMAINT_CLEANING_TEAM_ID` y, si un cliente va a planificar, `INTEGRATIONS_WRITE_API_KEYS`.
+3. **Definir** `OPENMAINT_CLEANING_TEAM_ID` y, si un cliente va a planificar, `INTEGRATIONS_WRITE_API_KEYS`. Para que la API cree correctivos, también `OPENMAINT_INTEGRATIONS_REQUESTER_ID`; la migración `1790200000000-CreateIntegrationIdempotencyKey` (tabla de claves `Idempotency-Key`) se aplica igual que las del paso 1.
 4. **Decidir qué entorno sincroniza cada openMAINT** y encender `HOSTAWAY_SCHEDULER_ENABLED=true` solo en ese, con `HOSTAWAY_USE_MOCK=false`. Si cambia de entorno, apagarla en el anterior antes de encenderla en el nuevo.
 5. **Comprobar** `GET /integrations/v1/cleaning-sync` con una clave de lectura: `enabled: true` y, pasados 15 minutos, `lastSuccessAt` con valor. Sus datos viven en memoria y se vacían al reiniciar.
 6. **Retirar** `HOSTAWAY_SCHEDULER_HOUR` y `HOSTAWAY_SCHEDULER_MINUTE` del panel: el código ya no las lee.

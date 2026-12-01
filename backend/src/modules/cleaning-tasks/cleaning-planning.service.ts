@@ -20,6 +20,8 @@ import type {
   CleanerCleaning,
   CleaningBatchResult,
   CleaningChecklistOption,
+  CleaningCreateFields,
+  CleaningCreateResult,
   CleaningOverlap,
   CleaningPlanChange,
   CleaningPlanFields,
@@ -37,6 +39,7 @@ import {
   EmployeeCard,
 } from './cleaning-tasks.openmaint.service';
 import {
+  buildManualCleaningBody,
   isPausedTask,
   resolveSessionStartedAt,
 } from './cleaning-tasks.service';
@@ -368,6 +371,62 @@ export class CleaningPlanningService implements CleaningPlanningContract {
     private readonly notices: CleaningNoticesService,
   ) {}
 
+  /** Alta de una limpieza sin reserva. Un fallo tras el POST no se reintenta: puede haberse creado. */
+  async create(
+    fields: CleaningCreateFields,
+    actor: string,
+    markSent: () => void = () => undefined,
+  ): Promise<CleaningCreateResult> {
+    const description = fields.description?.trim();
+    if (!description) {
+      throw new BadRequestException('La descripción no puede quedar vacía');
+    }
+
+    return this.run('create', WRITE_TIMEOUT_MESSAGE, async (context) => {
+      const blank: CleaningTaskCard = {
+        _id: 0,
+        TaskNumber: '',
+        phase: ASSIGNED,
+        _phase_description: ASSIGNED,
+        GeneratedDate: '',
+      };
+      const { after } = await this.prepare(
+        blank,
+        { ...fields, description },
+        context,
+      );
+      const warnings = await this.warningsOf(after, context);
+      const body = buildManualCleaningBody({
+        description,
+        plannedStartTime: after.plannedStartTime!,
+        plannedEndTime: after.plannedEndTime!,
+        unitId: fields.unitId,
+        employeeId: fields.employeeId,
+        cleaningChecklistId: fields.checklistId,
+        observations: fields.observations,
+      });
+      const id = await this.insert(body, context, markSent);
+
+      this.logger.log(
+        `Limpieza ${id}: creada por ${safeActor(actor)}, operario ${fields.employeeId ?? 'ninguno'}, ` +
+          `inicio ${after.plannedStartTime}, fin ${after.plannedEndTime}`,
+      );
+      if (fields.employeeId) {
+        this.notify(
+          id,
+          { employeeId: null, plannedStartTime: null, plannedEndTime: null },
+          toSnapshot(after),
+        );
+      }
+      return {
+        id,
+        result: 'created',
+        warnings,
+        data: await this.readItem(id, context),
+      };
+    });
+  }
+
   async update(
     id: number,
     fields: CleaningPlanFields,
@@ -677,6 +736,32 @@ export class CleaningPlanningService implements CleaningPlanningContract {
       throw new BadGatewayException(
         'No se pudo confirmar el cambio en la fuente de datos: comprobar antes de repetir',
       );
+    }
+  }
+
+  /** Un fallo del POST puede haber creado la limpieza: no se reintenta. */
+  private async insert(
+    body: Record<string, unknown>,
+    context: PlanContext,
+    markSent: () => void,
+  ): Promise<number> {
+    if (Date.now() >= context.deadline) throw new PlanDeadlineException();
+    const unconfirmed = () =>
+      new BadGatewayException(
+        'No se pudo confirmar la creación en la fuente de datos: comprobar antes de repetir',
+      );
+    try {
+      markSent();
+      const response = await this.gateway.createCleaningTask(body);
+      const id = Number(response.data?._id);
+      if (!Number.isInteger(id) || id <= 0) throw unconfirmed();
+      return id;
+    } catch (error) {
+      if (error instanceof BadGatewayException) throw error;
+      this.logger.error(
+        `No se pudo crear la limpieza — ${describeError(error)}`,
+      );
+      throw unconfirmed();
     }
   }
 

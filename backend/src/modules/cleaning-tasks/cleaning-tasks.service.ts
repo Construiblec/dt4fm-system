@@ -298,6 +298,37 @@ const nextTaskNumber = (): string => {
   return `CT.${new Date().getFullYear()}.${String(lastTaskSerial).padStart(4, '0')}`;
 };
 
+export type ManualCleaningInput = {
+  description: string;
+  plannedStartTime: string;
+  plannedEndTime: string;
+  unitId?: number;
+  employeeId?: number;
+  cleaningChecklistId?: number;
+  observations?: string;
+};
+
+/** Cuerpo del alta de una limpieza a mano (`Source: Manual`), común a la app y a la API. */
+export const buildManualCleaningBody = (
+  input: ManualCleaningInput,
+): Record<string, unknown> => {
+  const body: Record<string, unknown> = {
+    TaskNumber: nextTaskNumber(),
+    phase: PHASE_LOOKUP.Assigned,
+    GeneratedDate: guayaquilToday(),
+    Source: SOURCE_LOOKUP.Manual,
+    Description: input.description.trim(),
+    PlannedStartTime: input.plannedStartTime,
+    PlannedEndTime: input.plannedEndTime,
+  };
+  if (input.unitId) body.Unit = input.unitId;
+  if (input.employeeId) body.Employee = input.employeeId;
+  if (input.cleaningChecklistId)
+    body.CleaningChecklist = input.cleaningChecklistId;
+  if (input.observations?.trim()) body.Observations = input.observations.trim();
+  return body;
+};
+
 /** Una limpieza que el coordinador todavía puede editar o cancelar: no empezó y no está en pausa. */
 export const isUnstartedTask = (task: {
   _phase_description?: string;
@@ -1975,20 +2006,7 @@ export class CleaningTasksService {
       );
     }
 
-    const body: Record<string, unknown> = {
-      TaskNumber: nextTaskNumber(),
-      phase: PHASE_LOOKUP.Assigned,
-      GeneratedDate: guayaquilToday(),
-      Source: SOURCE_LOOKUP.Manual,
-      Description: dto.description.trim(),
-      PlannedStartTime: dto.plannedStartTime,
-      PlannedEndTime: dto.plannedEndTime,
-    };
-    if (dto.unitId) body.Unit = dto.unitId;
-    if (dto.employeeId) body.Employee = dto.employeeId;
-    if (dto.cleaningChecklistId)
-      body.CleaningChecklist = dto.cleaningChecklistId;
-    if (dto.observations?.trim()) body.Observations = dto.observations.trim();
+    const body = buildManualCleaningBody(dto);
 
     const response = await this.openmaintService.createCleaningTask(body);
     const taskId = response.data?._id ?? null;

@@ -6,12 +6,22 @@ import {
   Patch,
   Post,
   Query,
+  Res,
   UseGuards,
 } from '@nestjs/common';
-import { ApiBody, ApiOperation, ApiParam, ApiResponse } from '@nestjs/swagger';
+import {
+  ApiBody,
+  ApiHeader,
+  ApiOperation,
+  ApiParam,
+  ApiResponse,
+} from '@nestjs/swagger';
+import type { Response } from 'express';
+import { IdempotencyKey } from '../integrations-api/decorators/idempotency-key.decorator';
 import { IntegrationsApiDocs } from '../integrations-api/decorators/integrations-api-docs.decorator';
 import { IntegrationsClient } from '../integrations-api/decorators/integrations-client.decorator';
 import { EmptyQueryDto } from '../integrations-api/dto/empty-query.dto';
+import { IdempotencyService } from '../integrations-api/idempotency.service';
 import { MaintenanceWriteApiKeyGuard } from '../integrations-api/guards/maintenance-write-api-key.guard';
 import { MaintenanceCacheService } from '../integrations-api/maintenance-cache.service';
 import { PositiveIntPipe } from '../integrations-api/pipes/positive-int.pipe';
@@ -22,6 +32,11 @@ import type {
   MaintenancePlanResult,
 } from '../maintenance-supervision/maintenance-integration.types';
 import { MaintenancePlanningService } from '../maintenance-supervision/maintenance-planning.service';
+import { CorrectivesCreationService } from './correctives-creation.service';
+import {
+  CreateCorrectiveDto,
+  toCreateFields,
+} from './dto/create-corrective.dto';
 import { CancelMaintenanceDto, MAX_CHANGES } from './dto/maintenance-plan.dto';
 import {
   CorrectivePlanBatchDto,
@@ -32,6 +47,11 @@ import {
 
 type WriteResponse = Omit<MaintenancePlanResult, 'id'>;
 type BatchSummary = Record<MaintenanceBatchResult['result'], number>;
+type CreateResponse = Omit<WriteResponse, 'result'> & {
+  result: 'created' | 'replayed';
+};
+
+const CREATE_ROUTE = 'POST /integrations/v1/correctives';
 
 const toResponse = (change: MaintenancePlanResult): WriteResponse => ({
   data: change.data,
@@ -63,7 +83,51 @@ export class CorrectivesWriteController {
   constructor(
     private readonly planning: MaintenancePlanningService,
     private readonly cache: MaintenanceCacheService,
+    private readonly creation: CorrectivesCreationService,
+    private readonly idempotency: IdempotencyService,
   ) {}
+
+  @Post()
+  @ApiOperation({
+    summary: 'Crear un correctivo (queda por asignar)',
+    description:
+      'Sin imágenes. Para asignar técnico y horario, usar después PATCH correctives/:id. Con `Idempotency-Key`, repetir la petición devuelve la respuesta guardada (200, result «replayed») durante 24 h.',
+  })
+  @ApiHeader({ name: 'Idempotency-Key', required: false })
+  @ApiBody({ type: CreateCorrectiveDto })
+  @ApiResponse({ status: 201, description: '{ data, result, warnings }' })
+  @ApiResponse({ status: 200, description: 'Repetición con la misma clave.' })
+  @ApiResponse({ status: 409, description: 'La clave sigue en curso.' })
+  @ApiResponse({ status: 422, description: 'La clave se usó con otro cuerpo.' })
+  async create(
+    @Query(strictQuery(EmptyQueryDto)) _query: Record<string, any>,
+    @Body(strictBody(CreateCorrectiveDto)) body: Record<string, any>,
+    @IntegrationsClient() client: string,
+    @IdempotencyKey() key: string | undefined,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<CreateResponse> {
+    const fields = toCreateFields(body as CreateCorrectiveDto);
+    const { replayed, value } = await this.write(() =>
+      this.idempotency.run(
+        client,
+        key,
+        CREATE_ROUTE,
+        fields,
+        async (markSent) => {
+          const created = await this.creation.create(fields, client, markSent);
+          return {
+            data: created.data,
+            result: created.result,
+            warnings: created.warnings,
+          } as CreateResponse;
+        },
+      ),
+    );
+
+    if (!replayed) return value;
+    res.status(200);
+    return { ...value, result: 'replayed' };
+  }
 
   @Patch(':id')
   @ApiOperation({

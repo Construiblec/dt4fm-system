@@ -73,6 +73,10 @@ const build = (cards: Card[] = [task(10)]) => {
         return Promise.resolve({ data: store.get(id) });
       },
     ),
+    createCleaningTask: jest.fn(
+      (body: Record<string, unknown>): Promise<unknown> =>
+        Promise.resolve({ data: { _id: 500, TaskNumber: body.TaskNumber } }),
+    ),
     listEmployees: jest.fn(
       (): Promise<unknown> => Promise.resolve({ data: TEAM }),
     ),
@@ -1181,6 +1185,216 @@ describe('CleaningPlanningService', () => {
       expect(line).toContain('cambiada por appLimpieza 99 falsa');
       expect(line).toContain('operario 5 → 7');
       expect(line).toContain('campos=employeeId,observations,description');
+    });
+  });
+
+  describe('create', () => {
+    const base = {
+      description: ' Hall del edificio Norte ',
+      plannedStartTime: '2026-11-26T10:00:00-05:00',
+      plannedEndTime: '2026-11-26T11:00:00-05:00',
+    };
+
+    it('área comunal: sin unidad ni operario, crea con el cuerpo manual y devuelve la ficha', async () => {
+      const { service, gateway, notices, reader } = build();
+
+      await expect(service.create(base, 'app')).resolves.toEqual({
+        id: 500,
+        result: 'created',
+        warnings: [],
+        data: { id: 500 },
+      });
+
+      const [[body]] = gateway.createCleaningTask.mock.calls;
+      expect(body).toEqual({
+        TaskNumber: expect.stringMatching(/^CT\.\d{4}\.\d{4}$/) as string,
+        phase: 'Assigned',
+        GeneratedDate: '2026-11-25',
+        Source: 'Manual',
+        Description: 'Hall del edificio Norte',
+        PlannedStartTime: '2026-11-26T15:00:00.000Z',
+        PlannedEndTime: '2026-11-26T16:00:00.000Z',
+      });
+      expect(body).not.toHaveProperty('HostawayReservation');
+      expect(gateway.listEmployees).not.toHaveBeenCalled();
+      expect(notices.record).not.toHaveBeenCalled();
+      expect(reader.item).toHaveBeenCalledWith(500);
+    });
+
+    it('con unidad, operario, checklist e indicaciones: valida, avisa al operario y registra', async () => {
+      const { service, gateway, notices } = build([]);
+
+      const result = await service.create(
+        {
+          ...base,
+          unitId: 9,
+          employeeId: 5,
+          checklistId: 40,
+          observations: ' Con cuidado ',
+        },
+        'app',
+      );
+
+      expect(result.result).toBe('created');
+      expect(gateway.createCleaningTask).toHaveBeenCalledWith(
+        expect.objectContaining({
+          Unit: 9,
+          Employee: 5,
+          CleaningChecklist: 40,
+          Observations: 'Con cuidado',
+        }),
+      );
+      expect(notices.record).toHaveBeenCalledWith(
+        500,
+        { employeeId: null, plannedStartTime: null, plannedEndTime: null },
+        {
+          employeeId: 5,
+          plannedStartTime: '2026-11-26T15:00:00.000Z',
+          plannedEndTime: '2026-11-26T16:00:00.000Z',
+        },
+      );
+    });
+
+    it('avisa del cruce con otra limpieza del operario', async () => {
+      const { service } = build([task(10)]);
+
+      const result = await service.create(
+        {
+          ...base,
+          employeeId: 5,
+          plannedStartTime: '2026-11-26T14:30:00Z',
+          plannedEndTime: '2026-11-26T15:30:00Z',
+        },
+        'app',
+      );
+
+      expect(result.warnings).toEqual([
+        expect.objectContaining({ code: 'overlap' }),
+      ]);
+    });
+
+    it('400 con operario fuera del equipo, checklist o unidad inexistentes y sin crear', async () => {
+      const { service, gateway } = build([]);
+
+      await expectError(
+        service.create({ ...base, employeeId: 99 }, 'app'),
+        BadRequestException,
+      );
+      await expectError(
+        service.create({ ...base, checklistId: 41 }, 'app'),
+        BadRequestException,
+      );
+      await expectError(
+        service.create({ ...base, unitId: 77 }, 'app'),
+        BadRequestException,
+      );
+      expect(gateway.createCleaningTask).not.toHaveBeenCalled();
+    });
+
+    it('400 con fin anterior al inicio o descripción vacía', async () => {
+      const { service, gateway } = build([]);
+
+      await expectError(
+        service.create(
+          { ...base, plannedEndTime: base.plannedStartTime },
+          'app',
+        ),
+        BadRequestException,
+      );
+      await expectError(
+        service.create({ ...base, description: '  ' }, 'app'),
+        BadRequestException,
+      );
+      expect(gateway.createCleaningTask).not.toHaveBeenCalled();
+    });
+
+    it('503 al asignar operario sin OPENMAINT_CLEANING_TEAM_ID', async () => {
+      const { service, config, gateway } = build([]);
+      config.get.mockReturnValue(undefined);
+
+      await expectError(
+        service.create({ ...base, employeeId: 5 }, 'app'),
+        ServiceUnavailableException,
+      );
+      expect(gateway.createCleaningTask).not.toHaveBeenCalled();
+    });
+
+    it('503 sin sesión de servicio', async () => {
+      const { service, session, gateway } = build([]);
+      session.getSessionId.mockResolvedValue(null);
+
+      await expectError(
+        service.create(base, 'app'),
+        ServiceUnavailableException,
+      );
+      expect(gateway.createCleaningTask).not.toHaveBeenCalled();
+    });
+
+    it('un fallo del POST es 502 «comprobar antes de repetir» y no reintenta', async () => {
+      const { service, gateway } = build([]);
+      gateway.createCleaningTask.mockRejectedValue(wrapped());
+
+      const error = await expectError(
+        service.create(base, 'app'),
+        BadGatewayException,
+      );
+
+      expect(error.message).toMatch(/comprobar antes de repetir/);
+      expect(gateway.createCleaningTask).toHaveBeenCalledTimes(1);
+    });
+
+    it('llama a markSent justo antes del POST y no si falla antes', async () => {
+      const { service, gateway } = build([]);
+      const markSent = jest.fn();
+      gateway.createCleaningTask.mockImplementationOnce(() => {
+        expect(markSent).toHaveBeenCalledTimes(1);
+        return Promise.resolve({ data: { _id: 500 } });
+      });
+
+      await service.create(base, 'app', markSent);
+      expect(markSent).toHaveBeenCalledTimes(1);
+
+      const early = jest.fn();
+      await failureOf(
+        service.create({ ...base, employeeId: 99 }, 'app', early),
+      );
+      expect(early).not.toHaveBeenCalled();
+    });
+
+    it('un enfriamiento de sesión tras el POST sigue siendo 502', async () => {
+      const { service, gateway, session } = build([]);
+      session.isCoolingDown.mockReturnValueOnce(false).mockReturnValue(true);
+      gateway.createCleaningTask.mockRejectedValue(wrapped());
+
+      await expectError(service.create(base, 'app'), BadGatewayException);
+    });
+
+    it('una respuesta sin id también es 502', async () => {
+      const { service, gateway } = build([]);
+      gateway.createCleaningTask.mockResolvedValue({ data: {} });
+
+      await expectError(service.create(base, 'app'), BadGatewayException);
+    });
+
+    it('si no se puede releer, se creó igual y data es null', async () => {
+      const { service, reader } = build([]);
+      reader.item.mockRejectedValue(new Error('x'));
+
+      await expect(service.create(base, 'app')).resolves.toMatchObject({
+        id: 500,
+        result: 'created',
+        data: null,
+      });
+    });
+
+    it('registra quién la creó sin el valor crudo del cliente', async () => {
+      const { service } = build([]);
+
+      await service.create(base, 'app');
+
+      expect(logs).toHaveBeenCalledWith(
+        expect.stringContaining('Limpieza 500: creada por app'),
+      );
     });
   });
 
