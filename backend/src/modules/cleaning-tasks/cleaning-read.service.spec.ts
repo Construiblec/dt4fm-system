@@ -467,6 +467,273 @@ describe('CleaningReadService', () => {
     });
   });
 
+  describe('events', () => {
+    // Rango ancho: las marcas de la bitácora se leen en la zona de la máquina.
+    const range = {
+      from: '2026-11-19T00:00:00.000Z',
+      to: '2026-11-22T00:00:00.000Z',
+    };
+    const stamp = (iso: string) => {
+      const d = new Date(iso);
+      const pad = (n: number) => String(n).padStart(2, '0');
+      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} | ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    };
+    const running = {
+      ...TASK,
+      _id: 11,
+      phase: 2216395,
+      _phase_description: 'Assigned',
+      ActualStartTime: '2026-11-20T14:00:07Z',
+      ActualEndTime: null,
+      TeamObservations: `Nota 1
+[Pausado: ${stamp('2026-11-20T14:20:00Z')}]: lluvia
+
+Nota 2
+[Reanudado: ${stamp('2026-11-20T14:34:00Z')}]`,
+    };
+    const finished = {
+      ...TASK,
+      _id: 12,
+      Employee: 78,
+      _Employee_description: 'Luis',
+      ActualStartTime: '2026-11-20T15:00:00Z',
+      ActualEndTime: '2026-11-20T17:00:00Z',
+      TeamObservations: null,
+    };
+    const old = {
+      ...TASK,
+      _id: 13,
+      ActualStartTime: '2026-11-10T15:00:00Z',
+      ActualEndTime: '2026-11-20T18:00:00Z',
+      TeamObservations: `[Pausado: ${stamp('2026-11-15T14:20:00Z')}]: antigua`,
+    };
+    const isUnfinishedQuery = (path: string) =>
+      decodeURIComponent(path).includes('"operator":"isnull"');
+    const cardsRoute: Route = [
+      /CleaningTask\/cards\?/,
+      (path: string) =>
+        isUnfinishedQuery(path)
+          ? { data: [running] }
+          : { data: [finished, old, running] },
+    ];
+
+    it('une las candidatas, filtra por rango y ordena por hora sin duplicar start', async () => {
+      const { service, paths } = build([cardsRoute]);
+
+      const events = await service.events(range);
+
+      expect(events.map((e) => [e.cleaning.id, e.type])).toEqual([
+        [11, 'start'],
+        [11, 'pause'],
+        [11, 'resume'],
+        [12, 'start'],
+        [12, 'end'],
+        [13, 'end'],
+      ]);
+      expect(events.filter((e) => e.type === 'start')).toHaveLength(2);
+      expect(events.find((e) => e.type === 'pause')).toMatchObject({
+        precision: 'minute',
+        reason: 'lluvia',
+      });
+      expect(events.find((e) => e.type === 'start')).toMatchObject({
+        at: '2026-11-20T14:00:07.000Z',
+        precision: 'second',
+      });
+      expect(events[0]).toMatchObject({
+        cleaning: {
+          id: 11,
+          taskNumber: 'CT.2026.0010',
+          phase: 'Assigned',
+          unitId: 5,
+          unit: { id: 5 },
+        },
+        employee: { id: 77, name: 'Ana' },
+      });
+      expect(events.find((e) => e.cleaning.id === 12)?.employee).toEqual({
+        id: 78,
+        name: 'Luis',
+      });
+      expect(events.some((e) => e.reason === 'antigua')).toBe(false);
+
+      const queries = paths()
+        .filter((p) => p.includes('CleaningTask/cards?'))
+        .map((p) => decodeURIComponent(p));
+      expect(queries).toHaveLength(2);
+      for (const query of queries) {
+        expect(query).toContain('"attribute":"ActualStartTime"');
+        expect(query).toContain('2026-11-22T00:00:00.000Z');
+      }
+      expect(queries.some((q) => q.includes('"operator":"isnull"'))).toBe(true);
+      expect(
+        queries.some((q) => q.includes('"attribute":"ActualEndTime"')),
+      ).toBe(true);
+    });
+
+    it('el rango deja fuera los eventos de antes y de después, con el fin excluido', async () => {
+      const { service } = build([cardsRoute]);
+
+      const events = await service.events({
+        from: '2026-11-20T15:00:00.000Z',
+        to: '2026-11-20T17:00:00.000Z',
+      });
+
+      expect(events.map((e) => [e.cleaning.id, e.type, e.at])).toEqual([
+        [12, 'start', '2026-11-20T15:00:00.000Z'],
+      ]);
+    });
+
+    it('pasa employeeId a ambas consultas', async () => {
+      const { service, paths } = build([cardsRoute]);
+
+      await service.events({ ...range, employeeId: 77 });
+
+      const queries = paths()
+        .filter((p) => p.includes('CleaningTask/cards?'))
+        .map((p) => decodeURIComponent(p));
+      expect(queries).toHaveLength(2);
+      for (const query of queries) {
+        expect(query).toContain('"attribute":"Employee"');
+        expect(query).toContain('[77]');
+      }
+    });
+
+    it('sin candidatas devuelve una lista vacía', async () => {
+      const { service } = build([[/CleaningTask\/cards\?/, { data: [] }]]);
+
+      await expect(service.events(range)).resolves.toEqual([]);
+    });
+
+    it('un fallo de la fuente es 502, no una lista vacía', async () => {
+      const { service } = build([[/CleaningTask\/cards\?/, upstream(500)]]);
+
+      await expectBadGateway(service.events(range));
+    });
+
+    // Una página de `size` limpiezas ya iniciadas, con ids distintos por página.
+    const pagesOf = (size: number): Route => [
+      /CleaningTask\/cards\?/,
+      (path: string) => {
+        const offset = Number(/start=(\d+)/.exec(path)?.[1] ?? 0);
+        const count = Math.max(0, Math.min(200, size - offset));
+        return {
+          data: Array.from({ length: count }, (_, i) => ({
+            ...running,
+            _id: 1000 + offset + i,
+          })),
+        };
+      },
+    ];
+
+    it('2000 candidatas justas se leen; con 2001 falla con un mensaje específico', async () => {
+      const ok = build([pagesOf(2000)]);
+      await expect(ok.service.events(range)).resolves.toBeDefined();
+
+      const { service } = build([pagesOf(2001)]);
+      const error: unknown = await service
+        .events(range)
+        .catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(BadGatewayException);
+      expect((error as Error).message).toBe(
+        'Demasiadas limpiezas en el rango: acotar el rango o filtrar por operario',
+      );
+    });
+
+    it('el tope es de la unión de las dos consultas, sin contar repetidas', async () => {
+      const split: Route = [
+        /CleaningTask\/cards\?/,
+        (path: string) => {
+          const first = isUnfinishedQuery(path);
+          const offset = Number(/start=(\d+)/.exec(path)?.[1] ?? 0);
+          // Mitad de cada consulta, sin ids en común: 1001 + 1000 > 2000.
+          const size = first ? 1001 : 1000;
+          const base = first ? 1000 : 5000;
+          const count = Math.max(0, Math.min(200, size - offset));
+          return {
+            data: Array.from({ length: count }, (_, i) => ({
+              ...running,
+              _id: base + offset + i,
+            })),
+          };
+        },
+      ];
+      const { service } = build([split]);
+
+      await expect(service.events(range)).rejects.toBeInstanceOf(
+        BadGatewayException,
+      );
+    });
+
+    it('la rama sin fin real excluye canceladas y acota por inicio a 7 días antes de from', async () => {
+      const { service, paths } = build([cardsRoute]);
+
+      await service.events(range);
+
+      const open = paths()
+        .filter((p) => p.includes('CleaningTask/cards?'))
+        .map((p) => decodeURIComponent(p))
+        .find((p) => p.includes('"operator":"isnull"')) as string;
+      expect(open).toContain(
+        '{"attribute":"phase","operator":"notequal","value":"Cancelled"}',
+      );
+      // from − 7 días, con el borde incluido (1 ms menos).
+      expect(open).toContain('2026-11-11T23:59:59.999Z');
+    });
+
+    it('una cancelada sin fin real no aporta eventos aunque la fuente la devuelva', async () => {
+      const cancelled = {
+        ...running,
+        _id: 14,
+        phase: 2216410,
+        _phase_description: 'Cancelled',
+      };
+      const { service } = build([
+        [/CleaningTask\/cards\?/, { data: [cancelled] }],
+      ]);
+
+      await expect(service.events(range)).resolves.toEqual([]);
+    });
+
+    it('en el mismo minuto, la marca no sale antes del start ni el restart antes del end', async () => {
+      const reopened = {
+        ...running,
+        _id: 15,
+        ActualStartTime: '2026-11-20T14:00:07Z',
+        ActualEndTime: '2026-11-20T14:00:40Z',
+        _phase_description: 'Completed',
+        phase: 2216396,
+        TeamObservations: `[Pausado: ${stamp('2026-11-20T14:00:00Z')}]: x\n[Reiniciado: ${stamp('2026-11-20T14:00:00Z')} | 1min]`,
+      };
+      const { service } = build([
+        [
+          /CleaningTask\/cards\?/,
+          {
+            data: [
+              reopened,
+              {
+                ...finished,
+                _id: 16,
+                ActualStartTime: '2026-11-20T14:00:03Z',
+                ActualEndTime: '2026-11-20T15:00:00Z',
+              },
+            ],
+          },
+        ],
+      ]);
+
+      const events = await service.events(range);
+
+      expect(events.map((e) => [e.cleaning.id, e.type, e.at])).toEqual([
+        [16, 'start', '2026-11-20T14:00:03.000Z'],
+        [15, 'start', '2026-11-20T14:00:07.000Z'],
+        [15, 'pause', '2026-11-20T14:00:07.000Z'],
+        [15, 'restart', '2026-11-20T14:00:07.000Z'],
+        [15, 'end', '2026-11-20T14:00:40.000Z'],
+        [16, 'end', '2026-11-20T15:00:00.000Z'],
+      ]);
+      expect(events.find((e) => e.type === 'pause')?.precision).toBe('minute');
+    });
+  });
+
   describe('item', () => {
     it('sale igual que en el listado', async () => {
       const { items } = await build().service.list(page);

@@ -16,6 +16,7 @@ import {
 import { describeError } from '../../common/logging/describe-error.util';
 import {
   CLEANINGS_API_BASE_PATH,
+  CleaningEvent,
   CleaningReadAttachment,
   CleaningReadContract,
   CleaningReadDetail,
@@ -41,14 +42,22 @@ import {
 } from './cleaning-tasks.openmaint.service';
 import { CleaningTasksService } from './cleaning-tasks.service';
 import { CleaningTasksSessionService } from './cleaning-tasks.session.service';
-import { PHASE_NAMES } from './constants/phase.constants';
+import { PHASE_IDS, PHASE_NAMES } from './constants/phase.constants';
 import { resolveAttachmentOrigin } from './constants/supervision-evidence.constants';
 import { isFixPhoto } from './constants/supervision.constants';
+import { extractCleaningEvents } from './utils/cleaning-events.util';
 import type { SupervisionPoint } from './utils/supervision-checklist.util';
 
 const READ_TIMEOUT_MS = 20_000;
 const MAX_CONCURRENCY = 5;
 const RECENT_SUPERVISIONS = 500;
+const EVENTS_PAGE = 200;
+/** Más candidatas que esto entre las dos consultas: error, no una lista cortada. */
+const EVENTS_MAX = 2000;
+/** Una limpieza sin terminar que empezó hace más de esto (antes de `from`) no aporta eventos. */
+const UNFINISHED_LOOKBACK_DAYS = 7;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const CANCELLED = PHASE_NAMES[PHASE_IDS.CANCELLED];
 const DOWNLOAD_LIMITS = { timeout: 20_000, maxContentLength: 25 * 1024 * 1024 };
 /** Consultas a la vez en todo el proceso; las descargas pesan más. */
 const MAX_ACTIVE = { read: 8, download: 3 };
@@ -56,6 +65,15 @@ const MAX_ACTIVE = { read: 8, download: 3 };
 const SLOT_TIMEOUT_MS = 60_000;
 
 type SlotKind = keyof typeof MAX_ACTIVE;
+
+/** Una lista cortada haría pasar por inexistentes los eventos que faltan. */
+class TooManyEventsException extends BadGatewayException {
+  constructor() {
+    super(
+      'Demasiadas limpiezas en el rango: acotar el rango o filtrar por operario',
+    );
+  }
+}
 
 const OWN_ERRORS = [
   NotFoundException,
@@ -148,6 +166,103 @@ export class CleaningReadService implements CleaningReadContract {
       );
       return item;
     });
+  }
+
+  events(range: {
+    from: string;
+    to: string;
+    employeeId?: number;
+  }): Promise<CleaningEvent[]> {
+    return this.execute('events', 'read', async (limiter) => {
+      const from = Date.parse(range.from);
+      const to = Date.parse(range.to);
+      const base = { startedTo: range.to, employeeId: range.employeeId };
+      // Sin fin real (en curso, en pausa, reabiertas), no canceladas y iniciadas
+      // como mucho 7 días antes de `from`; o con fin dentro del rango.
+      const [open, ended] = await Promise.all([
+        this.readCandidates(limiter, {
+          ...base,
+          unfinished: true,
+          excludePhase: CANCELLED,
+          startedFrom: new Date(
+            from - UNFINISHED_LOOKBACK_DAYS * DAY_MS,
+          ).toISOString(),
+        }),
+        this.readCandidates(limiter, { ...base, endedFrom: range.from }),
+      ]);
+      const cards = new Map(
+        [...open, ...ended]
+          // Sin fin real y cancelada: la fuente ya la excluye; esto cubre un filtro ignorado.
+          .filter(
+            (c) =>
+              c.ActualEndTime ||
+              phaseName(c._phase_description || c.phase) !== CANCELLED,
+          )
+          .map((c) => [c._id, c]),
+      );
+      if (cards.size > EVENTS_MAX) throw new TooManyEventsException();
+
+      const found = [...cards.values()].flatMap((card) => {
+        const events = extractCleaningEvents(
+          card,
+          phaseName(card._phase_description || card.phase),
+        ).filter(({ at }) => {
+          const time = Date.parse(at);
+          return time >= from && time < to;
+        });
+        return events.length > 0 ? [{ card, events }] : [];
+      });
+      const items = await this.toItems(
+        found.map(({ card }) => card),
+        new Map(),
+        limiter,
+      );
+
+      return found
+        .flatMap(({ events }, i) =>
+          events.map(
+            (event): CleaningEvent => ({
+              ...event,
+              cleaning: {
+                id: items[i].id,
+                taskNumber: items[i].taskNumber,
+                description: items[i].description,
+                phase: items[i].phase,
+                unitId: items[i].unitId,
+                unit: items[i].unit,
+              },
+              employee: items[i].employee,
+            }),
+          ),
+        )
+        .sort(
+          (a, b) =>
+            Date.parse(a.at) - Date.parse(b.at) ||
+            a.cleaning.id - b.cleaning.id,
+        );
+    });
+  }
+
+  private async readCandidates(
+    limiter: ReadLimiter,
+    filters: Parameters<CleaningTasksOpenmaintService['getAllTasks']>[0],
+  ): Promise<CleaningTaskCard[]> {
+    const cards: CleaningTaskCard[] = [];
+    for (let offset = 0; ; offset += EVENTS_PAGE) {
+      const page = requireList(
+        await limiter.run(() =>
+          this.tasksGateway.getAllTasks({
+            ...filters,
+            limit: EVENTS_PAGE,
+            offset,
+            sort: 'newest',
+          }),
+        ),
+      );
+      cards.push(...page);
+      // Pasado el tope solo, la unión también lo pasa: no hace falta leer más.
+      if (page.length < EVENTS_PAGE || cards.length > EVENTS_MAX) return cards;
+    }
   }
 
   detail(id: number): Promise<CleaningReadDetail> {

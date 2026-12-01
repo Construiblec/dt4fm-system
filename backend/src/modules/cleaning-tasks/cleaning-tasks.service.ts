@@ -57,6 +57,7 @@ import {
   UploadedFile,
 } from './utils/photo-upload.util';
 import { validateSupervisionTemplate } from './utils/supervision-checklist.util';
+import { parseLogMarks } from './utils/team-log-marks.util';
 import {
   extractDraftObservations,
   stripDraftObservations,
@@ -148,41 +149,11 @@ export const resolveSessionStartedAt = (task: any): string | null => {
   if (phaseDesc !== PHASE_NAMES[PHASE_IDS.IN_EXECUTION]) return null;
 
   const notes = String(task?.TeamObservations ?? '');
-  // Gana la marca que aparezca más tarde en el texto, sin importar su formato.
-  let lastIndex = -1;
-  let lastResume: Date | null = null;
-
-  const remember = (index: number, date: Date) => {
-    if (index >= lastIndex && !isNaN(date.getTime())) {
-      lastIndex = index;
-      lastResume = date;
-    }
-  };
-
-  // El corchete puede traer cosas después de la hora (la marca de reinicio lleva
-  // el tiempo histórico), así que se admite lo que venga hasta el cierre.
-  for (const match of notes.matchAll(
-    /\[(?:Reanudado|Reiniciado):\s*(\d{4})-(\d{2})-(\d{2})\s*\|\s*(\d{1,2}):(\d{2})[^\]]*\]/g,
-  )) {
-    // Los componentes se interpretan en la zona horaria del servidor, que es la
-    // misma con la que se escribieron.
-    remember(
-      match.index ?? 0,
-      new Date(
-        Number(match[1]),
-        Number(match[2]) - 1,
-        Number(match[3]),
-        Number(match[4]),
-        Number(match[5]),
-      ),
-    );
-  }
-
-  for (const match of notes.matchAll(/\[Reanudado\]:\s*(\S+)/g)) {
-    remember(match.index ?? 0, new Date(match[1]));
-  }
-
-  if (lastResume) return (lastResume as Date).toISOString();
+  // Gana la última marca de reanudación o reinicio del texto, sin importar su formato.
+  const lastResume = parseLogMarks(notes)
+    .filter((mark) => mark.kind !== 'pause')
+    .at(-1);
+  if (lastResume) return lastResume.at.toISOString();
 
   const accumulated = Number(task?.ExecutionTime);
   const hasAccumulated = !isNaN(accumulated) && accumulated > 0;

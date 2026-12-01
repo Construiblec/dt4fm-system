@@ -115,6 +115,7 @@ process.env.INTEGRATIONS_READ_API_KEYS = [
   'preventivos:e2e-clave-preventivos-0123456789abcdefg',
   'tecnicos:e2e-clave-tecnicos-0123456789abcdefghijk',
   'mantenimiento:e2e-clave-mantenimiento-0123456789abcd',
+  'eventos:e2e-clave-eventos-0123456789abcdefghijk',
 ].join(',');
 
 // Las obsoletas vacías: si el .env local las trae, el respaldo las usaría con la nueva vacía.
