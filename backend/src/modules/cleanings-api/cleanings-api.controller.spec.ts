@@ -49,6 +49,7 @@ describe('CleaningsApiController', () => {
     reader = {
       list: jest.fn().mockResolvedValue(listOf(1, 1)),
       item: jest.fn(),
+      events: jest.fn(),
       detail: jest.fn().mockResolvedValue({ id: 7 }),
       attachment: jest.fn(),
       findingPhoto: jest.fn(),

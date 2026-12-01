@@ -192,6 +192,64 @@ describe('CleaningTasksOpenmaintService — todas las limpiezas', () => {
     expect(filterOf(path)).toEqual({ attribute: endedToFilter });
   });
 
+  it('startedTo filtra ActualStartTime con less y unfinished pide ActualEndTime nulo', async () => {
+    const get = jest.fn().mockResolvedValue({ data: [] });
+    const service = buildService(get);
+
+    await service.getAllTasks({
+      startedTo: '2026-11-10T08:00:00-05:00',
+      unfinished: true,
+    });
+
+    const [[path]] = get.mock.calls as [[string, string]];
+    expect(filterOf(path)).toEqual({
+      attribute: {
+        and: [
+          {
+            simple: {
+              attribute: 'ActualStartTime',
+              operator: 'less',
+              value: ['2026-11-10T13:00:00.000Z'],
+            },
+          },
+          { simple: { attribute: 'ActualEndTime', operator: 'isnull' } },
+        ],
+      },
+    });
+  });
+
+  it('startedFrom incluye el borde y excludePhase deja fuera una fase', async () => {
+    const get = jest.fn().mockResolvedValue({ data: [] });
+    const service = buildService(get);
+
+    await service.getAllTasks({
+      startedFrom: '2026-11-10T08:00:00-05:00',
+      excludePhase: 'Cancelled',
+    });
+
+    const [[path]] = get.mock.calls as [[string, string]];
+    expect(filterOf(path)).toEqual({
+      attribute: {
+        and: [
+          {
+            simple: {
+              attribute: 'ActualStartTime',
+              operator: 'greater',
+              value: ['2026-11-10T12:59:59.999Z'],
+            },
+          },
+          {
+            simple: {
+              attribute: 'phase',
+              operator: 'notequal',
+              value: 'Cancelled',
+            },
+          },
+        ],
+      },
+    });
+  });
+
   it('un día completo: de medianoche a medianoche en hora de Ecuador', async () => {
     const get = jest.fn().mockResolvedValue({ data: [] });
     const service = buildService(get);
