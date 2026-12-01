@@ -85,6 +85,9 @@ process.env.GUEST_PIN_NOTICE_CHANNEL = 'hostaway';
 // Solicitante de las incidencias del portal; ningún test depende del valor.
 process.env.OPENMAINT_GUEST_REQUESTER_ID ??= '8191306';
 
+// Solicitante de los correctivos creados por la API de integraciones; `=` para que el `.env` local no decida.
+process.env.OPENMAINT_INTEGRATIONS_REQUESTER_ID = '8191400';
+
 // Webhook IoT: secreto fijo y conocido por los tests.
 //
 // `=` y no `??=` a propósito: las suites mandan este literal en la cabecera
@@ -148,6 +151,11 @@ process.env.INTEGRATIONS_WRITE_API_KEYS = [
   'cm-cancelar',
   'cm-lotes',
   'cm-fallos',
+  'crear-lim',
+  'crear-lim-clave',
+  'crear-lim-otro',
+  'crear-cm',
+  'crear-cm-clave',
 ]
   .map((client) => `${client}:e2e-escritura-${client}-0123456789abcdefghij`)
   .join(',');

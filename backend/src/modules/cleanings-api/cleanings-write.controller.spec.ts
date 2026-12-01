@@ -16,6 +16,7 @@ import { validationPipeOptions } from '../../config/validation.config';
 import { CleaningPlanningService } from '../cleaning-tasks/cleaning-planning.service';
 import type { CleaningPlanningContract } from '../cleaning-tasks/cleaning-planning.types';
 import { CleaningReadService } from '../cleaning-tasks/cleaning-read.service';
+import { IdempotencyService } from '../integrations-api/idempotency.service';
 import { RateLimiterService } from '../password-recovery/rate-limiter.service';
 import { CleaningsApiController } from './cleanings-api.controller';
 import { CleaningsCacheService } from './cleanings-cache.service';
@@ -27,11 +28,18 @@ const ROOT = '/integrations/v1';
 const CLEANING = `${ROOT}/cleanings/7`;
 const CANCEL = `${CLEANING}/cancel`;
 const PLANS = `${ROOT}/plans`;
+const CLEANINGS = `${ROOT}/cleanings`;
+const NEW_CLEANING = {
+  description: 'Hall del edificio Norte',
+  plannedStartTime: '2026-11-26T10:00:00-05:00',
+  plannedEndTime: '2026-11-26T11:00:00-05:00',
+};
 
 describe('CleaningsWriteController', () => {
   let app: INestApplication;
   let planning: Record<keyof CleaningPlanningContract, jest.Mock>;
   let detail: jest.Mock;
+  let idempotency: { run: jest.Mock };
 
   const send = (method: 'patch' | 'post', path: string, key = WRITE) =>
     request(app.getHttpServer() as Server)
@@ -67,6 +75,7 @@ describe('CleaningsWriteController', () => {
       data: { id: 7 },
     };
     planning = {
+      create: jest.fn().mockResolvedValue({ ...applied, result: 'created' }),
       update: jest.fn().mockResolvedValue(applied),
       cancel: jest.fn().mockResolvedValue(applied),
       batch: jest.fn().mockResolvedValue([]),
@@ -74,6 +83,17 @@ describe('CleaningsWriteController', () => {
       listChecklists: jest.fn(),
     };
     detail = jest.fn().mockResolvedValue({ id: 7 });
+    idempotency = {
+      run: jest.fn(
+        async (
+          _client: string,
+          _key: string | undefined,
+          _route: string,
+          _body: unknown,
+          action: (markSent: () => void) => Promise<unknown>,
+        ) => ({ replayed: false, value: await action(jest.fn()) }),
+      ),
+    };
 
     const env: Record<string, string> = {
       INTEGRATIONS_READ_API_KEYS: `lector:${READ}`,
@@ -86,6 +106,7 @@ describe('CleaningsWriteController', () => {
         { provide: RateLimiterService, useValue: { hit: () => true } },
         { provide: CleaningReadService, useValue: { detail } },
         { provide: CleaningPlanningService, useValue: planning },
+        { provide: IdempotencyService, useValue: idempotency },
         {
           provide: ConfigService,
           useValue: { get: (name: string) => env[name] },
@@ -104,6 +125,7 @@ describe('CleaningsWriteController', () => {
     ['patch', CLEANING],
     ['post', CANCEL],
     ['post', PLANS],
+    ['post', CLEANINGS],
   ] as const)('%s %s exige clave de escritura', async (method, path) => {
     const res = await send(method, path, READ).send({}).expect(403);
 
@@ -285,6 +307,126 @@ describe('CleaningsWriteController', () => {
       const res = await patch({ employeeId: 4 }).expect(status);
 
       expect((res.body as { message: string }).message).toBe(error.message);
+    });
+  });
+
+  describe('crear', () => {
+    const create = (body: object, key?: string) => {
+      const test = send('post', CLEANINGS);
+      if (key !== undefined) void test.set('Idempotency-Key', key);
+      return test.send(body);
+    };
+
+    it('201 con { data, result, warnings }, sin id, y pasa los campos en UTC', async () => {
+      const res = await create({
+        ...NEW_CLEANING,
+        description: '  Hall  ',
+        unitId: 3,
+        employeeId: 4,
+        checklistId: 5,
+        observations: 'x',
+      }).expect(201);
+
+      expect(res.body).toEqual({
+        data: { id: 7 },
+        result: 'created',
+        warnings: [{ code: 'no_schedule' }],
+      });
+      expect(res.headers['cache-control']).toBe('private, no-store');
+      expect(planning.create).toHaveBeenCalledWith(
+        {
+          description: 'Hall',
+          plannedStartTime: '2026-11-26T15:00:00.000Z',
+          plannedEndTime: '2026-11-26T16:00:00.000Z',
+          unitId: 3,
+          employeeId: 4,
+          checklistId: 5,
+          observations: 'x',
+        },
+        'editor',
+        expect.any(Function),
+      );
+    });
+
+    it('solo con los obligatorios', async () => {
+      await create(NEW_CLEANING).expect(201);
+
+      expect(planning.create).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      [{ ...NEW_CLEANING, reservationId: '1' }],
+      [{ ...NEW_CLEANING, phase: 'Assigned' }],
+      [{ ...NEW_CLEANING, description: undefined }],
+      [{ ...NEW_CLEANING, description: '  ' }],
+      [{ ...NEW_CLEANING, plannedStartTime: undefined }],
+      [{ ...NEW_CLEANING, plannedEndTime: undefined }],
+      [{ ...NEW_CLEANING, plannedEndTime: NEW_CLEANING.plannedStartTime }],
+      [{ ...NEW_CLEANING, plannedStartTime: '2026-11-26T10:00:00' }],
+      [{ ...NEW_CLEANING, unitId: null }],
+      [{ ...NEW_CLEANING, employeeId: 0 }],
+      [{ ...NEW_CLEANING, checklistId: '5' }],
+      [{ ...NEW_CLEANING, observations: 'x'.repeat(501) }],
+    ])('400 con %j', async (body) => {
+      await expect400(create(body));
+    });
+
+    it('400 con una Idempotency-Key inválida', async () => {
+      await expect400(create(NEW_CLEANING, 'con espacios'));
+      await expect400(create(NEW_CLEANING, 'x'.repeat(201)));
+      await expect400(create(NEW_CLEANING, ''));
+    });
+
+    it('con clave la pasa al servicio de idempotencia, con ruta y cuerpo', async () => {
+      await create(NEW_CLEANING, 'abc_123-X').expect(201);
+
+      expect(idempotency.run).toHaveBeenCalledWith(
+        'editor',
+        'abc_123-X',
+        'POST /integrations/v1/cleanings',
+        expect.objectContaining({
+          plannedStartTime: '2026-11-26T15:00:00.000Z',
+        }),
+        expect.any(Function),
+      );
+    });
+
+    it('una repetición responde 200 con result «replayed» sin crear de nuevo', async () => {
+      idempotency.run.mockResolvedValue({
+        replayed: true,
+        value: { data: { id: 7 }, result: 'created', warnings: [] },
+      });
+
+      const res = await create(NEW_CLEANING, 'k1').expect(200);
+
+      expect(res.body).toEqual({
+        data: { id: 7 },
+        result: 'replayed',
+        warnings: [],
+      });
+      expect(planning.create).not.toHaveBeenCalled();
+    });
+
+    it('propaga 502 de confirmación, 503 y los 409 y 422 de la clave', async () => {
+      planning.create.mockRejectedValue(new BadGatewayException('x'));
+      await create(NEW_CLEANING).expect(502);
+
+      planning.create.mockRejectedValue(new ServiceUnavailableException('x'));
+      await create(NEW_CLEANING).expect(503);
+
+      idempotency.run.mockRejectedValue(new ConflictException('en curso'));
+      await create(NEW_CLEANING, 'k').expect(409);
+    });
+
+    it('vacía la caché de lecturas, también con error', async () => {
+      await read();
+      await create(NEW_CLEANING).expect(201);
+      await read();
+      planning.create.mockRejectedValue(new BadGatewayException('x'));
+      await create(NEW_CLEANING).expect(502);
+      await read();
+
+      expect(detail).toHaveBeenCalledTimes(3);
     });
   });
 

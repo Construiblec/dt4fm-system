@@ -6,22 +6,35 @@ import {
   Patch,
   Post,
   Query,
+  Res,
   UseGuards,
 } from '@nestjs/common';
-import { ApiBody, ApiOperation, ApiParam, ApiResponse } from '@nestjs/swagger';
+import {
+  ApiBody,
+  ApiHeader,
+  ApiOperation,
+  ApiParam,
+  ApiResponse,
+} from '@nestjs/swagger';
+import type { Response } from 'express';
 import { CleaningPlanningService } from '../cleaning-tasks/cleaning-planning.service';
 import type {
   CleaningBatchResult,
+  CleaningCreateResult,
   CleaningPlanResult,
 } from '../cleaning-tasks/cleaning-planning.types';
 import { CleaningsCacheService } from './cleanings-cache.service';
 import { CleaningsApiDocs } from './cleanings-api-docs.decorator';
+import { IdempotencyKey } from '../integrations-api/decorators/idempotency-key.decorator';
 import { IntegrationsClient } from '../integrations-api/decorators/integrations-client.decorator';
+import { IdempotencyService } from '../integrations-api/idempotency.service';
 import {
   CancelCleaningDto,
   CleaningPlanBatchDto,
   CleaningPlanFieldsDto,
+  CreateCleaningDto,
   MAX_CHANGES,
+  toCreateFields,
   toPlanChanges,
   toPlanFields,
 } from './dto/cleaning-plan.dto';
@@ -33,6 +46,11 @@ import { strictQuery } from '../integrations-api/pipes/strict-query.pipe';
 
 type WriteResponse = Omit<CleaningPlanResult, 'id'>;
 type BatchSummary = Record<CleaningBatchResult['result'], number>;
+type CreateResponse = Omit<CleaningCreateResult, 'id' | 'result'> & {
+  result: 'created' | 'replayed';
+};
+
+const CREATE_ROUTE = 'POST /integrations/v1/cleanings';
 
 const toResponse = (change: CleaningPlanResult): WriteResponse => ({
   data: change.data,
@@ -63,7 +81,50 @@ export class CleaningsWriteController {
   constructor(
     private readonly planning: CleaningPlanningService,
     private readonly cache: CleaningsCacheService,
+    private readonly idempotency: IdempotencyService,
   ) {}
+
+  @Post('cleanings')
+  @ApiOperation({
+    summary: 'Crear una limpieza (área comunal o suelta, sin reserva)',
+    description:
+      'Sin unitId es un área comunal: el lugar va en la descripción. Con `Idempotency-Key`, repetir la petición devuelve la respuesta guardada (200, result «replayed») durante 24 h.',
+  })
+  @ApiHeader({ name: 'Idempotency-Key', required: false })
+  @ApiBody({ type: CreateCleaningDto })
+  @ApiResponse({ status: 201, description: '{ data, result, warnings }' })
+  @ApiResponse({ status: 200, description: 'Repetición con la misma clave.' })
+  @ApiResponse({ status: 409, description: 'La clave sigue en curso.' })
+  @ApiResponse({ status: 422, description: 'La clave se usó con otro cuerpo.' })
+  async create(
+    @Query(strictQuery(EmptyQueryDto)) _query: Record<string, any>,
+    @Body(strictBody(CreateCleaningDto)) body: Record<string, any>,
+    @IntegrationsClient() client: string,
+    @IdempotencyKey() key: string | undefined,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<CreateResponse> {
+    const fields = toCreateFields(body as CreateCleaningDto);
+    const { replayed, value } = await this.write(() =>
+      this.idempotency.run(
+        client,
+        key,
+        CREATE_ROUTE,
+        fields,
+        async (markSent) => {
+          const created = await this.planning.create(fields, client, markSent);
+          return {
+            data: created.data,
+            result: created.result,
+            warnings: created.warnings,
+          } as CreateResponse;
+        },
+      ),
+    );
+
+    if (!replayed) return value;
+    res.status(200);
+    return { ...value, result: 'replayed' };
+  }
 
   @Patch('cleanings/:id')
   @ApiOperation({

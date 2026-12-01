@@ -455,6 +455,7 @@ export class IncidentsService {
     employeeId: number,
     dto: NewIncident,
     images: UploadedImage[] = [],
+    beforeCreate?: () => void,
   ) {
     const category = await this.resolveCategory(dto);
     const shortDescr = category
@@ -471,6 +472,7 @@ export class IncidentsService {
       );
     }
 
+    beforeCreate?.();
     const incidentResponse =
       await this.openmaintService.createCorrectiveMaintIncident(
         {

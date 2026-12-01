@@ -326,6 +326,7 @@ describe('CleaningsApiController (e2e)', () => {
         ['patch', `${BASE}/1003`],
         ['post', `${BASE}/1003/cancel`],
         ['post', `${API}/plans`],
+        ['post', BASE],
       ] as const)(
         '403 con una clave de lectura: %s %s',
         async (method, path) => {
@@ -342,7 +343,7 @@ describe('CleaningsApiController (e2e)', () => {
       );
 
       it.each([
-        ['post', [BASE, `${BASE}/1003`]],
+        ['post', [`${BASE}/1003`]],
         ['patch', [BASE, `${BASE}/1003/cancel`, `${API}/plans`]],
         ['put', [BASE, `${BASE}/1003`, `${API}/plans`]],
         ['delete', [BASE, `${BASE}/1003`, `${BASE}/1003/cancel`]],

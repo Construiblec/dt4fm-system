@@ -12,6 +12,21 @@ export type CleaningPlanFields = {
   description?: string;
 };
 
+/** Alta de una limpieza: sin reserva, el lugar de un área comunal va en la descripción. */
+export type CleaningCreateFields = {
+  description: string;
+  plannedStartTime: string;
+  plannedEndTime: string;
+  unitId?: number;
+  employeeId?: number;
+  checklistId?: number;
+  observations?: string;
+};
+
+export type CleaningCreateResult = Omit<CleaningPlanResult, 'result'> & {
+  result: 'created';
+};
+
 export type CleaningPlanChange = { id: number } & CleaningPlanFields;
 
 /** Lo que cuenta para avisar a un operario. `cancelled` deja la limpieza sin dueño. */
@@ -83,6 +98,11 @@ export type CleaningChecklistOption = {
 
 /** `actor` es el nombre del cliente de la API, solo para el registro. */
 export interface CleaningPlanningContract {
+  create(
+    fields: CleaningCreateFields,
+    actor: string,
+    markSent?: () => void,
+  ): Promise<CleaningCreateResult>;
   update(
     id: number,
     fields: CleaningPlanFields,
