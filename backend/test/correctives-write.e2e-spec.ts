@@ -347,18 +347,15 @@ describe('API de correctivos: escritura (e2e)', () => {
       noWrites();
     });
 
-    it('técnico inválido: 404, 400, 409 y de otro equipo, sin escribir', async () => {
+    it('técnico inválido: 404, 400 y 409 (proveedor), sin escribir', async () => {
       const card = put('Assignment');
 
       expect((await patch({ employeeId: 7 }, card._id + 1000)).status).toBe(
         404,
       );
       expect((await patch({ employeeId: 99 }, card._id)).status).toBe(400);
-      expect((await patch({ employeeId: 10 }, card._id)).status).toBe(400);
       expect((await patch({ employeeId: 9 }, card._id)).status).toBe(409);
-      // Del equipo 502 con la tarjeta en el 501.
-      expect((await patch({ employeeId: 12 }, card._id)).status).toBe(409);
-      expect((await patch({ teamId: 999 }, card._id)).status).toBe(400);
+      expect((await patch({ teamId: 12345 }, card._id)).status).toBe(400);
 
       noWrites();
       noPush();
@@ -494,15 +491,19 @@ describe('API de correctivos: escritura (e2e)', () => {
       );
     });
 
-    it('Assigned: un técnico de otro equipo es 409 y el mismo técnico, unchanged', async () => {
+    it('Assigned: un técnico de otro equipo se acepta y el mismo técnico, unchanged', async () => {
       const card = assigned();
-
-      expect((await patch({ employeeId: 12 }, card._id)).status).toBe(409);
       const same = await patch({ employeeId: 8 }, card._id);
 
       expect(same.body).toMatchObject({ result: 'unchanged', warnings: [] });
       noWrites();
       noPush();
+
+      const other = await patch({ employeeId: 12 }, card._id);
+      expect(other.body).toMatchObject({
+        result: 'applied',
+        data: { assignee: { id: 12 } },
+      });
     });
 
     it('Assigned sin la acción nueva: reprogramar es 409 y no se escribe nada', async () => {

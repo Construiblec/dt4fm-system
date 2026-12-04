@@ -220,7 +220,7 @@ export interface MaintenanceReadContract {
   categories(): Promise<MaintenanceCategory[]>;
 }
 
-/** Empleado de un equipo de mantenimiento. */
+/** Empleado de la empresa; `isSupplier` marca a proveedores y clientes (no asignables). */
 export type MaintenanceEmployee = {
   id: number;
   name: string;

@@ -260,13 +260,23 @@ describe('API de preventivos: escritura (e2e)', () => {
       );
       expect((await patch({ employeeId: 99 }, card._id)).status).toBe(400);
       expect((await patch({ employeeId: 9 }, card._id)).status).toBe(409);
-      expect((await patch({ employeeId: 10 }, card._id)).status).toBe(400);
       expect((await patch({ plannedStartTime: START }, card._id)).status).toBe(
         409,
       );
 
       noWrites();
       noPush();
+    });
+
+    it('acepta a un empleado de cualquier equipo', async () => {
+      const card = put('Planning');
+
+      const res = await patch({ employeeId: 10 }, card._id);
+
+      expect(res.body).toMatchObject({
+        result: 'applied',
+        data: { assignee: { id: 10 } },
+      });
     });
 
     it('rechaza formatos inválidos y la query, sin escribir', async () => {

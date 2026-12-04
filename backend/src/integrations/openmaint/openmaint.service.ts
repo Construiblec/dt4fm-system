@@ -26,7 +26,10 @@ type EmployeeCard = {
 
 type EmployeeCardsResponse = {
   data?: EmployeeCard[];
+  meta?: { total?: number };
 };
+
+const EMPLOYEES_PAGE_SIZE = 500;
 
 /**
  * Identidad y rol del llamante. La forma la define `OpenmaintAuthService`, que
@@ -416,27 +419,46 @@ export class OpenmaintService {
     sessionId: string,
     teamId?: number,
   ): Promise<EmployeeCardsResponse> {
-    const params = new URLSearchParams({ limit: '500' });
-
-    if (teamId !== undefined) {
-      params.set(
-        'filter',
-        JSON.stringify({
-          attribute: {
-            simple: {
-              attribute: 'Team',
-              operator: 'equal',
-              value: [String(teamId)],
+    const filter =
+      teamId === undefined
+        ? undefined
+        : JSON.stringify({
+            attribute: {
+              simple: {
+                attribute: 'Team',
+                operator: 'equal',
+                value: [String(teamId)],
+              },
             },
-          },
-        }),
-      );
+          });
+
+    // Se pagina hasta `meta.total`; una página corta o vacía corta el bucle.
+    const data: EmployeeCard[] = [];
+    let total: number | undefined;
+    for (;;) {
+      const params = new URLSearchParams({
+        limit: String(EMPLOYEES_PAGE_SIZE),
+        offset: String(data.length),
+      });
+      if (filter) params.set('filter', filter);
+
+      const page = (await this.client.get(
+        `/classes/Employee/cards?${params.toString()}`,
+        sessionId,
+      )) as EmployeeCardsResponse;
+      const rows = page.data ?? [];
+      data.push(...rows);
+      total = page.meta?.total;
+      if (
+        rows.length < EMPLOYEES_PAGE_SIZE ||
+        total === undefined ||
+        data.length >= total
+      ) {
+        break;
+      }
     }
 
-    return (await this.client.get(
-      `/classes/Employee/cards?${params.toString()}`,
-      sessionId,
-    )) as EmployeeCardsResponse;
+    return { data, meta: { total: total ?? data.length } };
   }
 
   /** Como `getEmployeeCard`, pero un fallo se propaga: quien decide sobre ella no puede asumir. */

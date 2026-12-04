@@ -11,6 +11,7 @@ import type {
   Assignee,
   SupervisedMaintenance,
 } from "@/modules/supervisor-mantenimiento/types/SupervisedMaintenance";
+import { groupAssignees } from "@/modules/supervisor-mantenimiento/utils/assigneeGroups";
 import { getEmployeeId } from "@/shared/auth/session";
 import { BottomSheet } from "@/shared/components/BottomSheet";
 
@@ -29,7 +30,6 @@ export const PreventiveAssignSheet = ({
   onSuccess,
 }: Props) => {
   const isReassign = mode === "reassign";
-  const teamId = maintenance.team?.id ?? null;
 
   const [employees, setEmployees] = useState<Assignee[]>([]);
   const [loading, setLoading] = useState(true);
@@ -52,19 +52,21 @@ export const PreventiveAssignSheet = ({
   const currentAssignee = employees.find(
     (employee) => employee.id === maintenance.assignee?.id,
   );
-  // Un proveedor pertenece a un solo equipo: su trabajo no se traspasa
-  const blockedBySupplier = isReassign && Boolean(currentAssignee?.isSupplier);
+  // La lista no incluye proveedores ni clientes: si quien atiende falta, está bloqueado
+  const blockedBySupplier =
+    isReassign &&
+    !loading &&
+    employees.length > 0 &&
+    maintenance.assignee != null &&
+    !currentAssignee;
 
-  const candidates = useMemo(
+  const groups = useMemo(
     () =>
-      employees.filter(
-        (employee) =>
-          (teamId === null || employee.team?.id === teamId) &&
-          employee.id !== selfId &&
-          !(isReassign && employee.id === maintenance.assignee?.id) &&
-          !(isReassign && employee.isSupplier),
-      ),
-    [employees, teamId, isReassign, selfId, maintenance.assignee?.id],
+      groupAssignees(employees, [
+        selfId,
+        isReassign ? maintenance.assignee?.id : null,
+      ]),
+    [employees, isReassign, selfId, maintenance.assignee?.id],
   );
 
   const canSubmit =
@@ -101,20 +103,16 @@ export const PreventiveAssignSheet = ({
 
         <div>
           <p className="mb-1.5 text-sm font-bold text-slate-900">
-            Equipo de trabajo{" "}
-            <span className="font-normal text-slate-600">(no editable)</span>
+            Equipo del plan{" "}
+            <span className="font-normal text-slate-600">(informativo)</span>
           </p>
           <div className="flex min-h-12 items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3.5">
             <span className="text-[15px] font-semibold text-slate-900">
               {maintenance.team?.name ?? "Sin equipo"}
             </span>
-            <Lock
-              className="h-4 w-4 shrink-0 text-slate-500"
-              aria-label="No editable"
-            />
           </div>
           <p className="mt-1.5 text-xs text-slate-600">
-            En preventivos el equipo lo define el plan de mantenimiento.
+            El plan define el equipo; el responsable puede ser de otro.
           </p>
         </div>
 
@@ -150,17 +148,20 @@ export const PreventiveAssignSheet = ({
               <option value="">
                 {loading ? "Cargando empleados..." : "Selecciona una persona…"}
               </option>
-              {candidates.map((employee) => (
-                <option key={employee.id} value={employee.id}>
-                  {employee.name}
-                  {employee.isSupplier ? " · proveedor" : ""}
-                </option>
+              {groups.map((group) => (
+                <optgroup key={group.key} label={group.label}>
+                  {group.employees.map((employee) => (
+                    <option key={employee.id} value={employee.id}>
+                      {employee.name}
+                    </option>
+                  ))}
+                </optgroup>
               ))}
             </select>
             <p className="mt-1.5 text-xs text-slate-600">
-              {!loading && candidates.length === 0
-                ? "No hay personas disponibles en este equipo."
-                : "Solo aparecen las personas del equipo del plan."}
+              {!loading && groups.length === 0
+                ? "No hay personas disponibles."
+                : "Puedes elegir a cualquier persona de la empresa."}
             </p>
           </div>
         )}

@@ -186,7 +186,9 @@ export class MaintenanceReadService implements MaintenanceReadContract {
       LONG_READ_TIMEOUT_MS,
       async ({ limiter, sessionId }) => {
         const [employees, agenda] = await Promise.all([
-          this.readEmployees(teamIds, sessionId, limiter),
+          this.readEmployees(sessionId, limiter).then((list) =>
+            list.filter((employee) => !employee.isSupplier),
+          ),
           this.readAgenda(sessionId, limiter),
         ]);
 
@@ -232,6 +234,10 @@ export class MaintenanceReadService implements MaintenanceReadContract {
           }
         }
 
+        // Los equipos de mantenimiento configurados van primero.
+        const teamRank = (t: MaintenanceTechnician) =>
+          t.team && teamIds.includes(t.team.id) ? 0 : 1;
+
         return [...byId.values()]
           .map((technician) => ({
             ...technician,
@@ -239,7 +245,12 @@ export class MaintenanceReadService implements MaintenanceReadContract {
             preventives: technician.preventives.sort(byPlannedStart),
             unscheduled: technician.unscheduled.sort(byPlannedStart),
           }))
-          .sort((a, b) => a.name.localeCompare(b.name, 'es') || a.id - b.id);
+          .sort(
+            (a, b) =>
+              teamRank(a) - teamRank(b) ||
+              a.name.localeCompare(b.name, 'es') ||
+              a.id - b.id,
+          );
       },
     );
   }
@@ -416,15 +427,11 @@ export class MaintenanceReadService implements MaintenanceReadContract {
   }
 
   private readEmployees(
-    teamIds: number[],
     sessionId: string,
     limiter: ReadLimiter,
   ): Promise<MaintenanceEmployee[]> {
-    return loadMaintenanceEmployees(
-      this.openmaint,
-      sessionId,
-      teamIds,
-      (read) => limiter.run(read),
+    return loadMaintenanceEmployees(this.openmaint, sessionId, (read) =>
+      limiter.run(read),
     );
   }
 

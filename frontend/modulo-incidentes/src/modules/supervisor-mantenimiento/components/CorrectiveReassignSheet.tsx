@@ -10,6 +10,10 @@ import type {
   Assignee,
   SupervisedMaintenance,
 } from "@/modules/supervisor-mantenimiento/types/SupervisedMaintenance";
+import {
+  groupAssignees,
+  teamsOf,
+} from "@/modules/supervisor-mantenimiento/utils/assigneeGroups";
 import { getEmployeeId } from "@/shared/auth/session";
 import { BottomSheet } from "@/shared/components/BottomSheet";
 
@@ -36,9 +40,8 @@ export const CorrectiveReassignSheet = ({
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [teamId, setTeamId] = useState<number | null>(
-    maintenance.team?.id ?? null,
-  );
+  const [teamId, setTeamId] = useState<number | null>(null);
+  const [teamTouched, setTeamTouched] = useState(false);
   const [assigneeId, setAssigneeId] = useState<number | null>(null);
   const [notes, setNotes] = useState("");
 
@@ -53,31 +56,23 @@ export const CorrectiveReassignSheet = ({
       .finally(() => setLoading(false));
   }, []);
 
-  const teams = useMemo(() => {
-    const byId = new Map<number, string>();
-    employees.forEach((employee) => {
-      if (employee.team) byId.set(employee.team.id, employee.team.name);
-    });
-    return [...byId.entries()].map(([id, name]) => ({ id, name }));
-  }, [employees]);
+  const teams = useMemo(() => teamsOf(employees), [employees]);
 
   const selfId = getEmployeeId();
   const currentAssignee = employees.find(
     (employee) => employee.id === maintenance.assignee?.id,
   );
   // Un proveedor pertenece a un solo equipo: su trabajo no se traspasa
-  const blockedBySupplier = Boolean(currentAssignee?.isSupplier);
+  // La lista no incluye proveedores ni clientes: si quien atiende falta, está bloqueado
+  const blockedBySupplier =
+    !loading &&
+    employees.length > 0 &&
+    maintenance.assignee != null &&
+    !currentAssignee;
 
-  const candidates = useMemo(
-    () =>
-      employees.filter(
-        (employee) =>
-          (teamId === null || employee.team?.id === teamId) &&
-          employee.id !== selfId &&
-          employee.id !== maintenance.assignee?.id &&
-          !employee.isSupplier,
-      ),
-    [employees, teamId, selfId, maintenance.assignee?.id],
+  const groups = useMemo(
+    () => groupAssignees(employees, [selfId, maintenance.assignee?.id]),
+    [employees, selfId, maintenance.assignee?.id],
   );
 
   const canSubmit =
@@ -116,24 +111,84 @@ export const CorrectiveReassignSheet = ({
             .join(" · ")}
         </p>
 
+        {blockedBySupplier ? (
+          <p className="flex items-start gap-2 rounded-xl bg-slate-100 p-3.5 text-sm text-slate-700">
+            <Lock className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+            <span>
+              <strong>{maintenance.assignee?.name}</strong> es un proveedor
+              externo y pertenece a un solo equipo, así que este correctivo no
+              se puede reasignar.
+            </span>
+          </p>
+        ) : (
+          <div>
+            <label htmlFor="reassignAssignee" className={labelClass}>
+              Nuevo responsable{" "}
+              <span className="font-normal text-slate-600">(obligatorio)</span>
+            </label>
+            <select
+              id="reassignAssignee"
+              value={assigneeId ?? ""}
+              disabled={loading}
+              onChange={(event) => {
+                const next = event.target.value
+                  ? Number(event.target.value)
+                  : null;
+                setAssigneeId(next);
+                // Se propone su equipo solo si la orden no tiene y no se eligió uno
+                const picked = employees.find((e) => e.id === next);
+                if (
+                  teamEditable &&
+                  !teamTouched &&
+                  !maintenance.team &&
+                  picked?.team
+                ) {
+                  setTeamId(picked.team.id);
+                }
+              }}
+              className={formInputClass}
+            >
+              <option value="">
+                {loading ? "Cargando empleados..." : "Selecciona una persona…"}
+              </option>
+              {groups.map((group) => (
+                <optgroup key={group.key} label={group.label}>
+                  {group.employees.map((employee) => (
+                    <option key={employee.id} value={employee.id}>
+                      {employee.name}
+                    </option>
+                  ))}
+                </optgroup>
+              ))}
+            </select>
+            <p className="mt-1.5 text-xs text-slate-600">
+              Puedes elegir a cualquier persona de la empresa.
+            </p>
+          </div>
+        )}
+
         {teamEditable ? (
           <div>
             <label htmlFor="reassignTeam" className={labelClass}>
               Equipo de trabajo{" "}
-              <span className="font-normal text-slate-600">(obligatorio)</span>
+              <span className="font-normal text-slate-600">(opcional)</span>
             </label>
             <select
               id="reassignTeam"
               value={teamId ?? ""}
               onChange={(event) => {
+                setTeamTouched(true);
                 setTeamId(
                   event.target.value ? Number(event.target.value) : null,
                 );
-                setAssigneeId(null);
               }}
               className={formInputClass}
             >
-              <option value="">Selecciona un equipo…</option>
+              <option value="">
+                {maintenance.team
+                  ? `Mantener equipo actual (${maintenance.team.name})`
+                  : "Mantener equipo actual"}
+              </option>
               {teams.map((team) => (
                 <option key={team.id} value={team.id}>
                   {team.name}
@@ -158,47 +213,6 @@ export const CorrectiveReassignSheet = ({
             </div>
             <p className="mt-1.5 text-xs text-slate-600">
               Con el trabajo en ejecución no se puede cambiar de equipo.
-            </p>
-          </div>
-        )}
-
-        {blockedBySupplier ? (
-          <p className="flex items-start gap-2 rounded-xl bg-slate-100 p-3.5 text-sm text-slate-700">
-            <Lock className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
-            <span>
-              <strong>{maintenance.assignee?.name}</strong> es un proveedor
-              externo y pertenece a un solo equipo, así que este correctivo no
-              se puede reasignar.
-            </span>
-          </p>
-        ) : (
-          <div>
-            <label htmlFor="reassignAssignee" className={labelClass}>
-              Nuevo responsable{" "}
-              <span className="font-normal text-slate-600">(obligatorio)</span>
-            </label>
-            <select
-              id="reassignAssignee"
-              value={assigneeId ?? ""}
-              disabled={loading || (teamEditable && teamId === null)}
-              onChange={(event) =>
-                setAssigneeId(
-                  event.target.value ? Number(event.target.value) : null,
-                )
-              }
-              className={formInputClass}
-            >
-              <option value="">
-                {loading ? "Cargando empleados..." : "Selecciona una persona…"}
-              </option>
-              {candidates.map((employee) => (
-                <option key={employee.id} value={employee.id}>
-                  {employee.name}
-                </option>
-              ))}
-            </select>
-            <p className="mt-1.5 text-xs text-slate-600">
-              Solo aparecen las personas del equipo elegido.
             </p>
           </div>
         )}

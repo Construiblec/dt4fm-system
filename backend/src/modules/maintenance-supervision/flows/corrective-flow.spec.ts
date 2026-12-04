@@ -253,11 +253,11 @@ describe('CorrectiveFlow (escritura)', () => {
       expect(warnings).toEqual(['not_dispatched']);
     });
 
-    it('cambiar el equipo con un técnico de otro equipo puesto: 409 antes de guardar', () => {
-      const error = errorOf(
-        prepare(card('Assignment', { Assignee: 7 }), { teamId: 502 }),
-      );
-      expect(error).toBeInstanceOf(ConflictException);
+    it('cambiar el equipo con un técnico de otro equipo puesto: se guarda', () => {
+      const outcome = prepare(card('Assignment', { Assignee: 7 }), {
+        teamId: 502,
+      });
+      expect('error' in outcome).toBe(false);
     });
 
     it('diff vacío sin técnico: sin pasos', () => {
@@ -266,29 +266,29 @@ describe('CorrectiveFlow (escritura)', () => {
       ).toEqual([]);
     });
 
-    it('técnico fuera de los equipos, proveedor o de otro equipo: se rechaza', () => {
+    it('técnico inexistente o proveedor: se rechaza; de otro equipo: se acepta', () => {
       expect(
         errorOf(prepare(card('Assignment'), { employeeId: 99 })),
       ).toBeInstanceOf(BadRequestException);
       expect(
         errorOf(prepare(card('Assignment'), { employeeId: 11 })),
       ).toBeInstanceOf(ConflictException);
-      // Técnico de 502 con la tarjeta en 501: debe ser del equipo de destino.
-      const error = errorOf(prepare(card('Assignment'), { employeeId: 9 }));
-      expect(error).toBeInstanceOf(ConflictException);
-      expect(error.message).toBe(
-        'El técnico debe pertenecer al equipo de destino',
-      );
-      // Con teamId explícito sí.
+      // Técnico de 502 con la tarjeta en 501: ya no se exige el mismo equipo.
+      expect(
+        plan(prepare(card('Assignment'), { employeeId: 9 })).steps,
+      ).toHaveLength(2);
       expect(
         plan(prepare(card('Assignment'), { employeeId: 9, teamId: 502 })).steps,
       ).toHaveLength(2);
     });
 
-    it('un equipo que no es de mantenimiento: 400', () => {
+    it('un equipo inexistente: 400; uno de otro empleado, sí', () => {
       expect(
         errorOf(prepare(card('Assignment'), { teamId: 999 })),
       ).toBeInstanceOf(BadRequestException);
+      expect('error' in prepare(card('Assignment'), { teamId: 502 })).toBe(
+        false,
+      );
     });
 
     it('quitarle la orden a un proveedor: 409', () => {
@@ -327,10 +327,8 @@ describe('CorrectiveFlow (escritura)', () => {
       ]);
     });
 
-    it('el técnico nuevo debe ser del equipo actual', () => {
-      expect(errorOf(prepare(assigned(), { employeeId: 9 }))).toBeInstanceOf(
-        ConflictException,
-      );
+    it('el técnico nuevo puede ser de otro equipo', () => {
+      expect('error' in prepare(assigned(), { employeeId: 9 })).toBe(false);
     });
 
     it('mismo técnico y mismos valores: sin pasos', () => {
@@ -350,14 +348,13 @@ describe('CorrectiveFlow (escritura)', () => {
       const error = errorOf(prepare(proveedor, { plannedStartTime: OTHER }));
       expect(error).toBeInstanceOf(ConflictException);
       expect(error.message).toBe(
-        'El técnico actual no es un técnico de mantenimiento o es un proveedor; reasignarlo antes de reprogramar',
+        'El técnico actual no es un empleado asignable o es un proveedor; reasignarlo antes de reprogramar',
       );
 
+      // De otro equipo, el técnico actual sigue siendo válido.
       const otroEquipo = card('Execution', { Assignee: 9 });
-      expect(
-        errorOf(prepare(otroEquipo, { plannedStartTime: OTHER })).message,
-      ).toBe(
-        'El técnico actual no pertenece al equipo de destino; reasignarlo antes de reprogramar',
+      expect('error' in prepare(otroEquipo, { plannedStartTime: OTHER })).toBe(
+        false,
       );
     });
 

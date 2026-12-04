@@ -34,6 +34,7 @@ import type {
   MaintenanceReadFilters,
 } from '../maintenance-integration.types';
 import {
+  assertKnownTeam,
   assertReassignable,
   missingForAssign,
   toSeconds,
@@ -382,9 +383,6 @@ export class CorrectiveFlow implements MaintenanceWriteFlow<CorrectiveMaintCard>
         };
       }
       this.assertTeam(fields.teamId, context);
-      if (teamChanged && card.Assignee != null) {
-        this.assertTechnician(card, fields, context, fields.teamId);
-      }
       const save = this.cardFields(edit, categoryChanged || titleChanged);
       const steps: FlowStep[] = cardChanged
         ? [
@@ -409,7 +407,7 @@ export class CorrectiveFlow implements MaintenanceWriteFlow<CorrectiveMaintCard>
     if (status === 'Assigned') {
       if (!changed) return unchanged;
       if (!cardChanged) {
-        this.assertTechnician(card, fields, context, card.Team);
+        this.assertTechnician(card, fields, context);
         return {
           steps: [
             changeAssigneeStep(fields.employeeId as number),
@@ -435,7 +433,7 @@ export class CorrectiveFlow implements MaintenanceWriteFlow<CorrectiveMaintCard>
         );
       }
       if (!employeeChanged) return unchanged;
-      this.assertTechnician(card, fields, context, card.Team);
+      this.assertTechnician(card, fields, context);
       return {
         steps: [
           {
@@ -455,7 +453,7 @@ export class CorrectiveFlow implements MaintenanceWriteFlow<CorrectiveMaintCard>
       );
     }
     if (!employeeChanged && !teamChanged) return unchanged;
-    this.assertTechnician(card, fields, context, fields.teamId ?? card.Team);
+    this.assertTechnician(card, fields, context);
     const managed = {
       ...(employeeChanged ? { Assignee: fields.employeeId } : {}),
       ...(teamChanged ? { Team: fields.teamId } : {}),
@@ -508,19 +506,13 @@ export class CorrectiveFlow implements MaintenanceWriteFlow<CorrectiveMaintCard>
     if (fields.employeeId === undefined) {
       // Reprogramar sin cambiar de técnico: el actual debe seguir siendo válido.
       this.assertTeam(fields.teamId, context);
-      const stale =
-        !employee || employee.isSupplier
-          ? 'no es un técnico de mantenimiento o es un proveedor'
-          : team != null && employee.team?.id !== team
-            ? 'no pertenece al equipo de destino'
-            : null;
-      if (stale) {
+      if (!employee || employee.isSupplier) {
         throw new ConflictException(
-          `El técnico actual ${stale}; reasignarlo antes de reprogramar`,
+          'El técnico actual no es un empleado asignable o es un proveedor; reasignarlo antes de reprogramar',
         );
       }
     } else {
-      this.assertTechnician(card, fields, context, team);
+      this.assertTechnician(card, fields, context);
     }
 
     const merged = {
@@ -568,17 +560,14 @@ export class CorrectiveFlow implements MaintenanceWriteFlow<CorrectiveMaintCard>
     teamId: number | undefined,
     context: PrepareContext,
   ): void {
-    if (teamId !== undefined && !context.teamIds.includes(teamId)) {
-      throw new BadRequestException('teamId no es un equipo de mantenimiento');
-    }
+    assertKnownTeam(teamId, context.employees, context.teamIds);
   }
 
-  /** El técnico efectivo debe ser del equipo de destino; el nuevo, además, reasignable. */
+  /** El nuevo técnico debe ser reasignable; el actual, un empleado conocido. */
   private assertTechnician(
     card: CorrectiveMaintCard,
     fields: MaintenancePlanFields,
     context: PrepareContext,
-    destinationTeam: number | null | undefined,
   ): void {
     this.assertTeam(fields.teamId, context);
     const employeeId = fields.employeeId ?? card.Assignee;
@@ -588,7 +577,6 @@ export class CorrectiveFlow implements MaintenanceWriteFlow<CorrectiveMaintCard>
         context.employees,
         card.Assignee,
         fields.employeeId,
-        context.teamIds,
         context.currentIsSupplier,
       );
     }
@@ -596,11 +584,6 @@ export class CorrectiveFlow implements MaintenanceWriteFlow<CorrectiveMaintCard>
     if (!employee) {
       throw new ConflictException(
         'No se pudo comprobar el equipo del técnico de la orden',
-      );
-    }
-    if (destinationTeam != null && employee.team?.id !== destinationTeam) {
-      throw new ConflictException(
-        'El técnico debe pertenecer al equipo de destino',
       );
     }
   }

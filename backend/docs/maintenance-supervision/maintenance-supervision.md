@@ -1,7 +1,7 @@
 # Módulo de Supervisión de Mantenimiento
 
 Panel del rol `SupervisorMantenimiento`: ver todos los correctivos y preventivos, asignarles
-cesionario, rechazarlos, reasignar dentro del mismo equipo y revisar los cierres.
+cesionario, rechazarlos, reasignar a cualquier empleado y revisar los cierres.
 
 Hasta ahora el despacho de trabajo se hacía a mano dentro de openMAINT. En la instancia hay
 **364 preventivos en planificación sin cesionario** y **9 correctivos parados en asignación**.
@@ -142,9 +142,8 @@ dos de los tres pasos donde se ofrece reasignar. Ahora el selector aparece donde
 permite y el candado solo donde de verdad lo hay.
 
 `updateAssignee` acompaña: acepta `teamId` en esos pasos, lo ignora con un aviso en el log fuera de
-ellos, y **valida al cesionario contra el equipo de destino**. Antes lo comparaba con el equipo
-anterior, así que cambiar de equipo devolvía 409 «el nuevo cesionario debe pertenecer al mismo
-equipo de trabajo» — el cambio era imposible por construcción.
+ellos y, sin `teamId`, escribe el equipo del nuevo cesionario. Se puede asignar a cualquier
+empleado que no sea proveedor: ya no se exige que sea del mismo equipo.
 
 > El selector de equipo solo se pinta donde existe, así que el botón de guardar **no puede exigir
 > `teamId` en los demás casos**: no habría ningún control con el que rellenarlo y quedaría gris sin
