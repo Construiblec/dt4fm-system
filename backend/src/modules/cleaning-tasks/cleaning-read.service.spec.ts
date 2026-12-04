@@ -10,6 +10,7 @@ import { CleaningSupervisionsOpenmaintService } from './cleaning-supervisions.op
 import { CleaningSupervisionsService } from './cleaning-supervisions.service';
 import { CleaningTasksOpenmaintService } from './cleaning-tasks.openmaint.service';
 import { CleaningTasksService } from './cleaning-tasks.service';
+import { createTestDataVisibilityMock } from '../../../test/mocks/gateways.mock';
 
 type Row = Record<string, unknown>;
 type Route = [RegExp, unknown];
@@ -151,6 +152,7 @@ const build = (routes: Route[] = []) => {
   const tasksGateway = new CleaningTasksOpenmaintService(
     client as never,
     session as never,
+    createTestDataVisibilityMock() as never,
   );
   const supervisionsGateway = new CleaningSupervisionsOpenmaintService(
     client as never,
@@ -164,6 +166,7 @@ const build = (routes: Route[] = []) => {
     unused,
     unused,
     unused,
+    createTestDataVisibilityMock() as never,
   );
   const tasks = new CleaningTasksService(
     unused,
@@ -172,6 +175,7 @@ const build = (routes: Route[] = []) => {
     unused,
     supervisions,
     unused,
+    createTestDataVisibilityMock() as never,
   );
   const service = new CleaningReadService(
     tasks,
@@ -179,6 +183,7 @@ const build = (routes: Route[] = []) => {
     supervisions,
     supervisionsGateway,
     session as never,
+    createTestDataVisibilityMock() as never,
   );
   const paths = () => get.mock.calls.map(([path]) => path);
   return { service, client, session, get, getBuffer, paths };

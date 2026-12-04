@@ -43,6 +43,7 @@ import {
   isPausedTask,
   resolveSessionStartedAt,
 } from './cleaning-tasks.service';
+import { TestDataVisibilityService } from '../../integrations/openmaint/test-data-visibility.service';
 import { CleaningTasksSessionService } from './cleaning-tasks.session.service';
 import { PHASE_IDS, PHASE_NAMES } from './constants/phase.constants';
 import { SUPERVISION_TEMPLATE_CODE } from './constants/supervision.constants';
@@ -369,6 +370,7 @@ export class CleaningPlanningService implements CleaningPlanningContract {
     private readonly session: CleaningTasksSessionService,
     private readonly config: ConfigService,
     private readonly notices: CleaningNoticesService,
+    private readonly testData: TestDataVisibilityService,
   ) {}
 
   /** Alta de una limpieza sin reserva. Un fallo tras el POST no se reintenta: puede haberse creado. */
@@ -592,7 +594,13 @@ export class CleaningPlanningService implements CleaningPlanningContract {
         context.team(),
         context.agenda(),
       ]);
+      const hidden = await Promise.all(
+        team.map((e) =>
+          this.testData.isHiddenPerson({ id: e._id, teamId: e.Team }),
+        ),
+      );
       return team
+        .filter((_, index) => !hidden[index])
         .map((employee) => this.toAgenda(employee, agenda, range))
         .sort((a, b) => a.name.localeCompare(b.name, 'es') || a.id - b.id);
     });

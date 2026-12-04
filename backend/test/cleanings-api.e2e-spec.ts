@@ -509,6 +509,7 @@ describe('CleaningsApiController (e2e)', () => {
           limit: 10,
           offset: 20,
           sort: 'newest',
+          hideTestData: true,
         });
       });
 

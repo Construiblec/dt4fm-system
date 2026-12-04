@@ -8,6 +8,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { HostawayService } from '../../integrations/hostaway/hostaway.service';
+import { TestDataVisibilityService } from '../../integrations/openmaint/test-data-visibility.service';
 import { PushDispatchService } from '../push-notifications/push-dispatch.service';
 import {
   AttachmentCard,
@@ -327,6 +328,7 @@ export class CleaningTasksService {
     private readonly configService: ConfigService,
     private readonly supervisions: CleaningSupervisionsService,
     private readonly reservationLock: CleaningReservationLockService,
+    private readonly testData: TestDataVisibilityService,
   ) {}
 
   /**
@@ -337,7 +339,42 @@ export class CleaningTasksService {
    * El campo `date` de la respuesta se conserva para no romper a los
    * clientes que ya lo leen.
    */
-  async getCheckouts(query: GetCheckoutsQueryDto = {}) {
+  async getCheckouts(query: GetCheckoutsQueryDto = {}, viewerSession?: string) {
+    const [base, canSee] = await Promise.all([
+      this.loadCheckouts(query),
+      this.testData.canSeeTestData(viewerSession),
+    ]);
+    if (canSee || (await this.testData.getSets()).units.size === 0) return base;
+
+    const units = await this.openmaintService.listUnitsWithListing();
+    const hidden = await this.hiddenListingIds(units.data ?? []);
+    const checkouts = base.checkouts.filter(
+      (c) => !hidden.has(String(c.listingId)),
+    );
+    return { ...base, checkouts, count: checkouts.length };
+  }
+
+  /**
+   * Listings que solo pertenecen a unidades de prueba. Si un listing es
+   * ambiguo (también lo tiene una unidad real), no se oculta.
+   */
+  private async hiddenListingIds(
+    units: { _id: number; HostawayListingID?: string | null }[],
+  ): Promise<Set<string>> {
+    const state = new Map<string, { hidden: number; total: number }>();
+    for (const u of units) {
+      if (!u.HostawayListingID) continue;
+      const entry = state.get(u.HostawayListingID) ?? { hidden: 0, total: 0 };
+      entry.total += 1;
+      if (await this.testData.isHiddenUnit(u._id)) entry.hidden += 1;
+      state.set(u.HostawayListingID, entry);
+    }
+    return new Set(
+      [...state].filter(([, e]) => e.hidden === e.total).map(([id]) => id),
+    );
+  }
+
+  private async loadCheckouts(query: GetCheckoutsQueryDto = {}) {
     const today = new Date().toISOString().split('T')[0];
 
     const dateFrom = query.dateFrom ?? query.date ?? today;
@@ -396,11 +433,16 @@ export class CleaningTasksService {
     return Math.floor((end - start) / 86_400_000) + 1;
   }
 
-  async getCleaningTasks(date?: string) {
+  async getCleaningTasks(date?: string, sessionToken?: string) {
     const targetDate = date ?? new Date().toISOString().split('T')[0];
     const response = await this.openmaintService.getCleaningTasks(targetDate);
+    const visible = await this.testData.filterCards(
+      response.data ?? [],
+      await this.testData.canSeeTestData(sessionToken),
+      (task) => ({ employeeId: task.Employee, unitId: task.Unit }),
+    );
     return {
-      tasks: (response.data ?? []).map((task) => ({
+      tasks: visible.map((task) => ({
         id: task._id,
         taskNumber: task.TaskNumber,
         phase: task._phase_description ?? task.phase,
@@ -590,8 +632,9 @@ export class CleaningTasksService {
     } = {},
   ) {
     const { limit = 50, offset = 0 } = options;
+    const hideTestData = !(await this.testData.canSeeTestData(sessionToken));
     const [response, supervisions] = await Promise.all([
-      this.openmaintService.getAllTasks(options),
+      this.openmaintService.getAllTasks({ ...options, hideTestData }),
       // Nunca rechaza: sin supervisiones el listado sale igual, sin el resumen.
       this.supervisions.summariesByTask(),
     ]);
@@ -748,6 +791,7 @@ export class CleaningTasksService {
     );
     const task = response?.data;
     if (!task) throw new NotFoundException(`Tarea ${taskId} no encontrada`);
+    await this.assertUnitVisible(task.Unit, sessionToken);
     const [detail, supervision] = await Promise.all([
       this.buildTaskDetail(task, sessionToken),
       this.supervisions.summaryForTask(taskId),
@@ -761,6 +805,29 @@ export class CleaningTasksService {
         supervision,
       },
     };
+  }
+
+  /** 404 si la unidad es de prueba y quien consulta no lo es (vistas de supervisión). */
+  private async assertUnitVisible(
+    unitId: number | null | undefined,
+    sessionToken: string,
+  ) {
+    if (
+      (await this.testData.isHiddenUnit(unitId)) &&
+      !(await this.testData.canSeeTestData(sessionToken))
+    ) {
+      throw new NotFoundException('Tarea no encontrada');
+    }
+  }
+
+  /** Igual que `assertUnitVisible`, leyendo antes la unidad de la tarea. */
+  async assertTaskVisible(taskId: number, sessionToken: string) {
+    if ((await this.testData.getSets()).units.size === 0) return;
+    const response = await this.openmaintService.getTaskById(
+      taskId,
+      sessionToken,
+    );
+    await this.assertUnitVisible(response?.data?.Unit, sessionToken);
   }
 
   private async buildTaskDetail(task: any, sessionToken: string) {
@@ -1434,6 +1501,7 @@ export class CleaningTasksService {
     sessionToken: string,
     category?: string,
   ) {
+    await this.assertTaskVisible(taskId, sessionToken);
     return this.buildAttachmentsList(taskId, sessionToken, category);
   }
 
@@ -1999,11 +2067,16 @@ export class CleaningTasksService {
    * los del equipo de `OPENMAINT_CLEANING_TEAM_ID` (Auxiliar operativo).
    * Sin la variable se listan todos, como antes, y queda un aviso en el log.
    */
-  async listCleaningEmployees() {
+  async listCleaningEmployees(sessionToken?: string) {
     const response = await this.openmaintService.listEmployees(
       this.cleaningTeamId(),
     );
-    const data = (response.data ?? []).map((e) => ({
+    const visible = await this.testData.filterCards(
+      response.data ?? [],
+      await this.testData.canSeeTestData(sessionToken),
+      (e) => ({ employeeId: e._id, teamId: e.Team }),
+    );
+    const data = visible.map((e) => ({
       id: e._id,
       name: e.Description ?? String(e._id),
       team:
@@ -2042,8 +2115,12 @@ export class CleaningTasksService {
    *
    * `unitMatch` anticipa si openMAINT va a poder vincular la unidad.
    */
-  async previewCheckouts(query: GetCheckoutsQueryDto = {}) {
-    const base = await this.getCheckouts(query);
+  async previewCheckouts(
+    query: GetCheckoutsQueryDto = {},
+    viewerSession?: string,
+  ) {
+    const canSee = await this.testData.canSeeTestData(viewerSession);
+    const base = await this.loadCheckouts(query);
     const { dateFrom, dateTo } = base;
 
     const [tasksResponse, unitsResponse] = await Promise.all([
@@ -2167,14 +2244,20 @@ export class CleaningTasksService {
       });
     }
 
-    rows.sort(
+    // Los listings que solo son de unidades de prueba no salen a usuarios reales.
+    const hiddenListings = canSee
+      ? new Set<string>()
+      : await this.hiddenListingIds(unitsResponse.data ?? []);
+    const shown = rows.filter((r) => !hiddenListings.has(r.listingId));
+
+    shown.sort(
       (a, b) =>
         (a.hostawayCheckoutDate ?? a.checkoutDate).localeCompare(
           b.hostawayCheckoutDate ?? b.checkoutDate,
         ) || a.listingName.localeCompare(b.listingName),
     );
 
-    return { dateFrom, dateTo, count: rows.length, rows };
+    return { dateFrom, dateTo, count: shown.length, rows: shown };
   }
 
   // ─── Checklists (CleaningActivity) ────────────────────────────────────────

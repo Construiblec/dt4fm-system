@@ -7,6 +7,7 @@ import {
 import { CorrectiveFlow } from './flows/corrective-flow';
 import { PreventiveFlow } from './flows/preventive-flow';
 import { MaintenanceReadService } from './maintenance-read.service';
+import { createTestDataVisibilityMock } from '../../../test/mocks/gateways.mock';
 
 const REGISTER = `
 <div class="opm_register_entry">
@@ -120,6 +121,7 @@ describe('MaintenanceReadService', () => {
       checklist as never,
       session as never,
       config as never,
+      createTestDataVisibilityMock() as never,
     );
   });
 

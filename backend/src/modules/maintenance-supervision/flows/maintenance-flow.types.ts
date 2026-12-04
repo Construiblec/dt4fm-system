@@ -24,7 +24,10 @@ export type DetailExtras = {
 
 /** Lo que cambia entre correctivos y preventivos al leer. */
 export interface MaintenanceFlow<
-  TCard extends { _id: number } = { _id: number },
+  TCard extends { _id: number; Site?: number | null } = {
+    _id: number;
+    Site?: number | null;
+  },
 > {
   readonly kind: MaintenanceKind;
   /** Segmento de la ruta pública: `correctives` o `preventives`. */
@@ -97,7 +100,10 @@ export type PrepareContext = {
 
 /** Lo que cada tipo de orden aporta para escribir. */
 export interface MaintenanceWriteFlow<
-  TCard extends { _id: number } = { _id: number },
+  TCard extends { _id: number; Site?: number | null } = {
+    _id: number;
+    Site?: number | null;
+  },
 > extends MaintenanceFlow<TCard> {
   /** Con la actividad activa, necesaria para avanzar o guardar. */
   fetchForWrite(sessionId: string, id: number): Promise<TCard | undefined>;

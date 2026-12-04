@@ -24,6 +24,7 @@ import { PaymentsOpenmaintRepository } from '../../src/modules/payments/payments
 import { AccessIotGateway } from '../../src/modules/access-control/access-iot.gateway';
 import { UnitResolverService } from '../../src/integrations/openmaint/unit-resolver.service';
 import { MaintCategoryCatalogService } from '../../src/integrations/openmaint/maint-category-catalog.service';
+import { TestDataVisibilityService } from '../../src/integrations/openmaint/test-data-visibility.service';
 import { GUEST_LINK_CHANNEL } from '../../src/modules/guest-link/delivery/guest-link-channel.interface';
 
 import { MailerService } from '../../src/modules/notifications/mail/mailer.service';
@@ -53,6 +54,7 @@ import {
   createUnitResolverServiceMock,
   createGuestLinkChannelMock,
   createMaintCategoryCatalogMock,
+  createTestDataVisibilityMock,
 } from '../mocks/gateways.mock';
 import {
   createMailerServiceMock,
@@ -113,6 +115,7 @@ export interface TestAppMocks {
   unitResolver: ReturnType<typeof createUnitResolverServiceMock>;
   guestLinkChannel: ReturnType<typeof createGuestLinkChannelMock>;
   maintCategories: ReturnType<typeof createMaintCategoryCatalogMock>;
+  testData: ReturnType<typeof createTestDataVisibilityMock>;
 }
 
 export const createFreshMocks = (): TestAppMocks => ({
@@ -140,6 +143,7 @@ export const createFreshMocks = (): TestAppMocks => ({
   unitResolver: createUnitResolverServiceMock(),
   guestLinkChannel: createGuestLinkChannelMock(),
   maintCategories: createMaintCategoryCatalogMock(),
+  testData: createTestDataVisibilityMock(),
 });
 
 export interface CreateTestAppOptions {
@@ -207,7 +211,9 @@ export async function createTestApp(
     .overrideProvider(GUEST_LINK_CHANNEL)
     .useValue(mocks.guestLinkChannel)
     .overrideProvider(MaintCategoryCatalogService)
-    .useValue(mocks.maintCategories);
+    .useValue(mocks.maintCategories)
+    .overrideProvider(TestDataVisibilityService)
+    .useValue(mocks.testData);
 
   if (!options.realNotificationsService) {
     builder

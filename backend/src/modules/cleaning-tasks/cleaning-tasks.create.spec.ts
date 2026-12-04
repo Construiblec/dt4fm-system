@@ -1,5 +1,6 @@
 import { InternalServerErrorException } from '@nestjs/common';
 import { CleaningTasksService } from './cleaning-tasks.service';
+import { createTestDataVisibilityMock } from '../../../test/mocks/gateways.mock';
 
 const DTO = {
   hostawayReservationId: 'R1',
@@ -38,6 +39,7 @@ describe('CleaningTasksService.createCleaningTask', () => {
       unused,
       unused,
       lock as never,
+      createTestDataVisibilityMock() as never,
     );
     return { service, gateway, lock };
   };

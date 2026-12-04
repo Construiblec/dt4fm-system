@@ -4,6 +4,7 @@ import {
   Injectable,
   InternalServerErrorException,
   Logger,
+  NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -12,6 +13,7 @@ import { OpenmaintAuthService } from '../../integrations/openmaint/openmaint.aut
 import { OpenmaintService } from '../../integrations/openmaint/openmaint.service';
 import { OpenmaintClient } from '../../integrations/openmaint/openmaint.client';
 import { OpenmaintServiceSession } from '../../integrations/openmaint/openmaint.service-session';
+import { TestDataVisibilityService } from '../../integrations/openmaint/test-data-visibility.service';
 import { OpenmaintUsersService } from '../../integrations/openmaint/openmaint.users.service';
 import { AppSessionsService } from '../app-sessions/app-sessions.service';
 import { AuthService } from '../auth/auth.service';
@@ -120,6 +122,7 @@ export class OwnersService {
     private readonly authService: AuthService,
     private readonly paidNotifier: PaymentPaidNotifierService,
     private readonly appSessions: AppSessionsService,
+    private readonly testData: TestDataVisibilityService,
   ) {}
 
   // ─── Auth ──────────────────────────────────────────────────────────────────
@@ -129,7 +132,13 @@ export class OwnersService {
     const response = (await this.openmaintService.getBuildings(sessionId)) as {
       data?: { _id: number; Code: string; Name: string; Description: string }[];
     };
-    return (response.data ?? []).map((b) => ({
+    // Ruta pública, sin usuario: lo de prueba no se muestra.
+    const visible = await this.testData.filterCards(
+      response.data ?? [],
+      false,
+      (b) => ({ siteId: b._id }),
+    );
+    return visible.map((b) => ({
       id: b._id,
       code: b.Code,
       name: b.Name,
@@ -541,8 +550,12 @@ export class OwnersService {
       const response = (await this.openmaintClient.get(path, sessionId)) as {
         data?: CommonAreaRaw[];
       };
-      const areas = (response.data ?? []).filter(
-        (a) => a.Name && !a.Name.toLowerCase().includes('técnica'),
+      const areas = await this.testData.filterCards(
+        (response.data ?? []).filter(
+          (a) => a.Name && !a.Name.toLowerCase().includes('técnica'),
+        ),
+        false,
+        (a) => ({ siteId: a.Building }),
       );
       return areas.map((a) => this.mapCommonArea(a));
     } catch {
@@ -561,9 +574,16 @@ export class OwnersService {
       )) as { data?: CommonAreaRaw };
       if (!response.data)
         throw new InternalServerErrorException('Área no encontrada');
+      if (await this.testData.isHiddenSite(response.data.Building)) {
+        throw new NotFoundException('Área no encontrada');
+      }
       return this.mapCommonArea(response.data);
     } catch (error) {
-      if (error instanceof InternalServerErrorException) throw error;
+      if (
+        error instanceof InternalServerErrorException ||
+        error instanceof NotFoundException
+      )
+        throw error;
       throw new InternalServerErrorException(
         'No se pudo obtener el área comunal',
       );

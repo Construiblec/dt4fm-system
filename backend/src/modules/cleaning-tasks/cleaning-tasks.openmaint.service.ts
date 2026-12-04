@@ -6,6 +6,7 @@ import {
 import type { AxiosRequestConfig } from 'axios';
 import { describeError } from '../../common/logging/describe-error.util';
 import { OpenmaintClient } from '../../integrations/openmaint/openmaint.client';
+import { TestDataVisibilityService } from '../../integrations/openmaint/test-data-visibility.service';
 import { CleaningTasksSessionService } from './cleaning-tasks.session.service';
 import {
   DMS_CATEGORY_IDS,
@@ -168,6 +169,7 @@ export class CleaningTasksOpenmaintService {
   constructor(
     private readonly client: OpenmaintClient,
     private readonly sessionService: CleaningTasksSessionService,
+    private readonly testData: TestDataVisibilityService,
   ) {}
 
   private async session(): Promise<string> {
@@ -633,6 +635,8 @@ export class CleaningTasksOpenmaintService {
       assigned?: boolean;
       /** 'newest': las recién creadas primero (por id descendente). */
       sort?: 'newest';
+      /** Deja fuera las limpieza de unidades de edificios de prueba. */
+      hideTestData?: boolean;
     } = {},
   ): Promise<OpenmaintCardsResponse> {
     return this.executeWithRetry(async (sessionId) => {
@@ -654,9 +658,13 @@ export class CleaningTasksOpenmaintService {
         checkoutDate,
         assigned,
         sort,
+        hideTestData,
       } = options;
 
       const conditions: any[] = [];
+      if (hideTestData) {
+        conditions.push(...(await this.testData.unitExclusionConditions()));
+      }
 
       if (phase) {
         conditions.push({
@@ -815,7 +823,18 @@ export class CleaningTasksOpenmaintService {
 
       const sortParam = sort === 'newest' ? NEWEST_FIRST : '';
       const path = `/classes/CleaningTask/cards?limit=${limit}&start=${offset}${sortParam}${filterParam}`;
-      return (await this.client.get(path, sessionId)) as OpenmaintCardsResponse;
+      const response = (await this.client.get(
+        path,
+        sessionId,
+      )) as OpenmaintCardsResponse;
+      if (!hideTestData || !Array.isArray(response?.data)) return response;
+      // Con muchas unidades de prueba no caben en el filtro: se quitan de la página.
+      return {
+        ...response,
+        data: await this.testData.filterCards(response.data, false, (task) => ({
+          unitId: task.Unit,
+        })),
+      };
     }, 'getAllTasks').catch((error) => {
       this.logger.error(
         `Error al obtener todas las tareas — ${describeError(error)}`,

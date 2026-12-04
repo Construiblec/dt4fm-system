@@ -3,10 +3,12 @@ import {
   BadRequestException,
   Injectable,
   Logger,
+  NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { describeError } from '../../common/logging/describe-error.util';
 import { OpenmaintService } from '../../integrations/openmaint/openmaint.service';
+import { TestDataVisibilityService } from '../../integrations/openmaint/test-data-visibility.service';
 import {
   BuildingLocationsDto,
   LocationAreaDto,
@@ -49,14 +51,23 @@ const collator = new Intl.Collator('es', {
 export class BuildingsService {
   private readonly logger = new Logger(BuildingsService.name);
 
-  constructor(private readonly openmaintService: OpenmaintService) {}
+  constructor(
+    private readonly openmaintService: OpenmaintService,
+    private readonly testData: TestDataVisibilityService,
+  ) {}
 
   async getBuildings(sessionId: string) {
     const response = (await this.openmaintService.getBuildings(
       sessionId,
     )) as OpenmaintBuildingsResponse;
 
-    return response.data.map((building) => ({
+    const visible = await this.testData.filterCards(
+      response.data,
+      await this.testData.canSeeTestData(sessionId),
+      (building) => ({ siteId: building._id }),
+    );
+
+    return visible.map((building) => ({
       id: building._id,
       code: building.Code,
       name: building.Name,
@@ -70,6 +81,13 @@ export class BuildingsService {
   ): Promise<BuildingLocationsDto> {
     if (!sessionId?.trim()) {
       throw new BadRequestException('Cabecera de autorización requerida');
+    }
+
+    if (
+      (await this.testData.isHiddenSite(buildingId)) &&
+      !(await this.testData.canSeeTestData(sessionId))
+    ) {
+      throw new NotFoundException('Edificio no encontrado');
     }
 
     const [floorsResponse, unitsResponse, commonAreasResponse] =

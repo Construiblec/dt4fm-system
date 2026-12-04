@@ -75,6 +75,91 @@ describe('MaintenanceSupervisionController (e2e)', () => {
     });
   });
 
+  describe('Datos de prueba', () => {
+    const hide = (canSee: boolean) => {
+      mocks.testData.canSeeTestData.mockResolvedValue(canSee);
+      mocks.testData.isHiddenSite.mockImplementation((id: number) =>
+        Promise.resolve(id === 1456213),
+      );
+      mocks.testData.filterCards.mockImplementation(
+        (cards: { _id: number; Team?: number }[], include: boolean) =>
+          Promise.resolve(
+            include
+              ? cards
+              : cards.filter((c) => c._id !== 500 && c.Team !== 7),
+          ),
+      );
+    };
+
+    afterEach(() => {
+      mocks.testData.canSeeTestData.mockResolvedValue(false);
+      mocks.testData.isHiddenSite.mockResolvedValue(false);
+      mocks.testData.filterCards.mockImplementation((cards: unknown[]) =>
+        Promise.resolve(cards),
+      );
+    });
+
+    const testSiteCard = () => ({
+      data: {
+        ...correctiveResponse({ status: CM_STATUS_IDS.ASSIGNMENT }).data,
+        Site: 1456213,
+      },
+    });
+
+    it('404 en el detalle de un edificio de prueba para un usuario real', async () => {
+      hide(false);
+      mocks.correctiveOpenmaint.findById.mockResolvedValueOnce(testSiteCard());
+
+      await request(app.getHttpServer())
+        .get('/maintenance-supervision/corrective/12345')
+        .set('authorization', 'mock-session-id')
+        .expect(404);
+    });
+
+    it('200 en ese detalle para un usuario de prueba', async () => {
+      hide(true);
+      mocks.correctiveOpenmaint.findById.mockResolvedValueOnce(testSiteCard());
+
+      await request(app.getHttpServer())
+        .get('/maintenance-supervision/corrective/12345')
+        .set('authorization', 'mock-session-id')
+        .expect(200);
+    });
+
+    it('los listados pasan includeTestData según el usuario', async () => {
+      hide(true);
+
+      await request(app.getHttpServer())
+        .get('/maintenance-supervision/corrective')
+        .set('authorization', 'mock-session-id')
+        .expect(200);
+
+      expect(mocks.correctiveOpenmaint.findAll).toHaveBeenCalledWith(
+        'mock-session-id',
+        expect.objectContaining({ includeTestData: true }),
+      );
+    });
+
+    it('los asignables ocultan empleados y equipos de prueba a un usuario real', async () => {
+      hide(false);
+      mocks.openmaint.getEmployees.mockResolvedValueOnce({
+        data: [
+          { _id: 500, Description: 'Prueba' },
+          { _id: 501, Description: 'Equipo prueba', Team: 7 },
+          { _id: 502, Description: 'Real', Team: 8 },
+        ],
+      });
+
+      const res = await request(app.getHttpServer())
+        .get('/maintenance-supervision/assignees')
+        .set('authorization', 'mock-session-id')
+        .expect(200);
+
+      const body = res.body as { data: { id: number }[] };
+      expect(body.data.map((e) => e.id)).toEqual([502]);
+    });
+  });
+
   describe('POST /maintenance-supervision/corrective/:id/assign', () => {
     it('201: Assignment → Execution con fecha prevista en el body', async () => {
       mocks.correctiveOpenmaint.findWithTasklist.mockResolvedValueOnce(

@@ -14,6 +14,7 @@ import {
 } from '../../integrations/openmaint/maint-category-catalog.service';
 import { OpenmaintService } from '../../integrations/openmaint/openmaint.service';
 import { SessionRoleService } from '../../integrations/openmaint/session-role.service';
+import { TestDataVisibilityService } from '../../integrations/openmaint/test-data-visibility.service';
 import { PushDispatchService } from '../push-notifications/push-dispatch.service';
 import {
   CleaningSupervisionsOpenmaintService,
@@ -124,6 +125,7 @@ export class CleaningSupervisionsService {
     private readonly categories: MaintCategoryCatalogService,
     private readonly pushDispatch: PushDispatchService,
     private readonly configService: ConfigService,
+    private readonly testData: TestDataVisibilityService,
   ) {}
 
   // ─── Ciclo de vida ligado a la limpieza ─────────────────────────────────────
@@ -268,6 +270,7 @@ export class CleaningSupervisionsService {
     const viewer = await this.resolveViewer(sessionToken);
     const supervision = await this.requireSupervision(id);
     this.assertCanRead(supervision, viewer);
+    await this.assertVisible(supervision, viewer, sessionToken);
     return this.buildDetail(supervision, viewer);
   }
 
@@ -676,6 +679,7 @@ export class CleaningSupervisionsService {
     const viewer = await this.resolveViewer(sessionToken);
     const supervision = await this.requireSupervision(id);
     this.assertCanRead(supervision, viewer);
+    await this.assertVisible(supervision, viewer, sessionToken);
     await this.requireFinding(id, findingId);
     await this.requireAttachment(findingId, attachmentId);
     return this.gateway.downloadFindingAttachment(findingId, attachmentId);
@@ -1017,6 +1021,23 @@ export class CleaningSupervisionsService {
     await this.gateway.updateSupervision(id, {
       Phase: await this.gateway.phaseId(phase),
     });
+  }
+
+  /** 404 al panel y coordinación si la unidad es de prueba y no lo son ellos; el operario no cambia. */
+  private async assertVisible(
+    supervision: SupervisionCard,
+    viewer: Viewer,
+    sessionToken: string,
+  ) {
+    if (
+      viewer.kind !== 'operator' &&
+      (await this.testData.isHiddenUnit(supervision.Unit)) &&
+      !(await this.testData.canSeeTestData(sessionToken))
+    ) {
+      throw new NotFoundException(
+        `Supervisión ${supervision._id} no encontrada`,
+      );
+    }
   }
 
   private async requireSupervision(id: number): Promise<SupervisionCard> {
