@@ -219,7 +219,7 @@ Fases de una supervisión (`supervision.phase`; `phaseLabel` es su etiqueta):
 | `Approved` | Aprobada |
 | `Cancelled` | Anulada (p. ej., la limpieza se reabrió) |
 
-**`teamObservations`** lleva marcas como `[Pausado: AAAA-MM-DD | HH:MM]`, `[Reanudado: …]` y `[Reiniciado: …]`. Esa hora está en la **zona del servidor**: no suponer UTC-5 ni calcular con ella. El texto tiene un tope de 500 caracteres y puede haber perdido su parte más antigua.
+**`teamObservations`** lleva marcas como `[Pausado: AAAA-MM-DD | HH:MM]`, `[Reanudado: …]` y `[Reiniciado: …]`. Esa hora está en **hora de Ecuador (Guayaquil, UTC-5)**. Las marcas anteriores a este criterio se escribieron en UTC; si el backend define `CLEANING_LOG_TZ_CUTOFF` (ver abajo), las anteriores al corte se leen como UTC. El texto tiene un tope de 500 caracteres y puede haber perdido su parte más antigua.
 
 ## 5. Fotos y archivos
 
@@ -312,7 +312,7 @@ Responde `{ data, meta: { from, to } }`, con `data` de la hora más antigua a la
 - **De dónde salen.** No hay un registro de eventos: se derivan de lo guardado. `start` es el inicio real de la limpieza (al segundo) y `end`, su fin real, solo si está terminada o revisada. `pause`, `resume` y `restart` salen de la bitácora del equipo, con la hora al minuto. Una reanudación nunca repite el `start`.
 - **`end` es solo el último cierre.** Si la limpieza se reabre, su `end` desaparece (se ve el `restart`) hasta que vuelva a terminar; los cierres anteriores no se conservan.
 - **Orden.** Dentro de una limpieza, `start`, las marcas en el orden de la bitácora y `end`. Como las marcas tienen precisión de minuto, una marca del mismo minuto que el evento anterior sale con la hora de ese evento (sin segundos nuevos); el `precision` sigue siendo `minute`.
-- **Hora de las marcas.** La bitácora guarda la hora sin zona, la del servidor de la aplicación que la escribió; se interpreta en la zona del servidor de la API. Una marca con fecha u hora imposible se ignora.
+- **Hora de las marcas.** La bitácora guarda la hora sin zona y se interpreta como hora de Ecuador (UTC-5, la misma que se escribe). Las marcas escritas antes del cambio de criterio usaron UTC: si se define `CLEANING_LOG_TZ_CUTOFF` (ISO) en el backend, las marcas que leídas como UTC caen antes de ese instante se interpretan como UTC, y su `at` de eventos históricos sale correcto. El corte debe ser **el instante del deploy menos 5 h** (error del lado seguro): así las marcas nuevas de las primeras 5 h no se leen como UTC, y a cambio las viejas de esa ventana también se leen bien. Un valor inválido se ignora con un aviso en el log; sin la variable, todas se leen como UTC-5. Una marca con fecha u hora imposible se ignora.
 - **Limitación de la bitácora.** Conserva solo los últimos 500 caracteres, así que en una limpieza con muchas pausas pueden faltar las más antiguas. El `start` y el último `end` no dependen de ella.
 - **Qué limpiezas entran.** Las que se ejecutaron dentro del rango (empezaron antes de `to` y no terminaron antes de `from`); luego se dejan los eventos con `at` dentro del rango. Una limpieza reabierta puede traer un `start` anterior y un `restart` dentro. Para no recorrer limpiezas abandonadas, las que no tienen fin real solo entran si empezaron como mucho 7 días antes de `from`, y las canceladas sin fin real no entran: una limpieza cancelada tras iniciarse, o que lleva más de 7 días sin terminar, no aporta eventos.
 - Más de 2000 limpiezas candidatas dan 502 («Demasiadas limpiezas en el rango»): acotar el rango o filtrar por operario, sin repetir igual.
