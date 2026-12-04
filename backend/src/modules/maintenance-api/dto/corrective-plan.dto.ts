@@ -31,7 +31,7 @@ export class CorrectivePlanFieldsDto {
   @ApiPropertyOptional({
     type: 'integer',
     minimum: 1,
-    description: 'Técnico de un equipo de mantenimiento',
+    description: 'Empleado de la empresa, de cualquier equipo; no proveedor',
   })
   @Optional()
   @IsPositiveInt()
@@ -40,7 +40,8 @@ export class CorrectivePlanFieldsDto {
   @ApiPropertyOptional({
     type: 'integer',
     minimum: 1,
-    description: 'Equipo de destino; el técnico debe pertenecerle',
+    description:
+      'Equipo de destino; si falta, se conserva el de la orden o, si no tiene, se usa el del empleado',
   })
   @Optional()
   @IsPositiveInt()

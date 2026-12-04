@@ -454,15 +454,11 @@ describe('MaintenancePlanningService (preventivos)', () => {
       expect(gateway.advance).not.toHaveBeenCalled();
     });
 
-    it('sin equipos configurados, 503 y no escribe', async () => {
+    it('sin equipos configurados, asigna igualmente', async () => {
       const { service, config, gateway } = build([order(10, 'Planning')]);
       config.get.mockReturnValue(undefined);
-      expect(
-        await failureOf(
-          service.update('preventive', 10, { employeeId: 7 }, 'c'),
-        ),
-      ).toBeInstanceOf(ServiceUnavailableException);
-      expect(gateway.advance).not.toHaveBeenCalled();
+      await service.update('preventive', 10, { employeeId: 7 }, 'c');
+      expect(gateway.advance).toHaveBeenCalled();
     });
 
     it('un estado que no admite el cambio es 409', async () => {

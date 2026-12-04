@@ -55,32 +55,20 @@ export const toSeconds = (value: string | null | undefined): number | null => {
   return Number.isNaN(time) ? null : Math.floor(time / 1000);
 };
 
-/**
- * El destino debe ser de un equipo de mantenimiento y no un proveedor; la
- * orden tampoco se le quita a un proveedor. `employees` ya viene cargada.
- * Un origen fuera de la lista exige `currentIsSupplier`: sin dato, nunca se permite.
- */
+/** El destino debe existir y no ser proveedor ni cliente; tampoco se le quita la orden a uno. */
 export const assertReassignable = (
   employees: readonly MaintenanceEmployee[],
   currentId: number | null | undefined,
   nextId: number,
-  teamIds: readonly number[],
   currentIsSupplier?: boolean,
 ): void => {
   const next = employees.find((employee) => employee.id === nextId);
   if (!next) {
-    throw new BadRequestException(
-      'El técnico no existe o no pertenece a un equipo de mantenimiento',
-    );
+    throw new BadRequestException('El técnico no existe');
   }
   if (next.isSupplier) {
     throw new ConflictException(
       'No se puede asignar a un proveedor por esta vía',
-    );
-  }
-  if (next.team === null || !teamIds.includes(next.team.id)) {
-    throw new BadRequestException(
-      'El técnico no pertenece a un equipo de mantenimiento',
     );
   }
 
@@ -96,6 +84,21 @@ export const assertReassignable = (
     throw new ConflictException(
       'La orden la atiende un proveedor y no se puede reasignar',
     );
+  }
+};
+
+/** El equipo debe estar en alguna ficha cargada o en los equipos configurados. */
+export const assertKnownTeam = (
+  teamId: number | undefined,
+  employees: readonly Pick<MaintenanceEmployee, 'team'>[],
+  configuredTeamIds: readonly number[] = [],
+): void => {
+  if (
+    teamId !== undefined &&
+    !configuredTeamIds.includes(teamId) &&
+    !employees.some((employee) => employee.team?.id === teamId)
+  ) {
+    throw new BadRequestException('teamId no es un equipo existente');
   }
 };
 

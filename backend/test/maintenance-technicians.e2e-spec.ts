@@ -12,7 +12,7 @@ import { MOCK_SESSION_ID } from './mocks/openmaint-core.mock';
 const API = '/integrations/v1';
 const KEY = 'e2e-clave-tecnicos-0123456789abcdefghijk';
 
-// Equipos de OPENMAINT_MAINTENANCE_TEAM_IDS en setup-env.ts.
+// Equipos de OPENMAINT_MAINTENANCE_TEAM_IDS en setup-env.ts (solo ordenan).
 const TEAMS = { campo: 501, taller: 502 };
 
 describe('Técnicos y categorías (e2e)', () => {
@@ -63,6 +63,9 @@ describe('Técnicos y categorías (e2e)', () => {
       employee(10, 'Ana Gómez', TEAMS.taller),
       employee(11, 'Proveedor SA', TEAMS.taller, {
         _type: 'SupplierEmployee',
+      }),
+      employee(14, 'Cliente SA', TEAMS.taller, {
+        _type: 'CustomerEmployee',
       }),
     ];
     store.install(mocks);
@@ -123,10 +126,9 @@ describe('Técnicos y categorías (e2e)', () => {
       expect(res.body.data.map((t: { name: string }) => t.name)).toEqual([
         'Ana Gómez',
         'Luis Pérez',
-        'Proveedor SA',
       ]);
 
-      const [ana, luis, supplier] = res.body.data;
+      const [ana, luis] = res.body.data;
       expect(luis).toMatchObject({
         id: 9,
         team: { id: TEAMS.campo, name: 'Campo' },
@@ -149,25 +151,19 @@ describe('Técnicos y categorías (e2e)', () => {
       expect(ana.unscheduled).toEqual([
         expect.objectContaining({ kind: 'preventive', id: suspended._id }),
       ]);
-      expect(supplier).toMatchObject({
-        isSupplier: true,
-        correctives: [],
-        preventives: [],
-        unscheduled: [],
-      });
+      // Proveedores y clientes no se listan.
+      expect(JSON.stringify(res.body)).not.toMatch(/Proveedor SA|Cliente SA/);
       expect(res.headers['cache-control']).toBe('private, no-store');
       expect(JSON.stringify(res.body)).not.toMatch(/openmaint|"_/i);
     });
 
-    it('lee los empleados de cada equipo configurado y solo lee', async () => {
+    it('lee todos los empleados en una sola lectura y solo lee', async () => {
       await get(
         `${API}/technicians?from=2026-03-01T00:00:00Z&to=2026-03-02T00:00:00Z`,
       ).expect(200);
 
-      const teams = mocks.openmaint.getEmployees.mock.calls.map(
-        ([, team]: [string, number]) => team,
-      );
-      expect(teams.sort()).toEqual([TEAMS.campo, TEAMS.taller]);
+      expect(mocks.openmaint.getEmployees).toHaveBeenCalledTimes(1);
+      expect(mocks.openmaint.getEmployees.mock.calls[0][1]).toBeUndefined();
       expect(mocks.correctiveOpenmaint.advance).not.toHaveBeenCalled();
       expect(mocks.correctiveOpenmaint.saveFields).not.toHaveBeenCalled();
       expect(mocks.preventiveOpenmaint.advance).not.toHaveBeenCalled();
@@ -189,21 +185,35 @@ describe('Técnicos y categorías (e2e)', () => {
       expect(mocks.openmaint.getEmployees).not.toHaveBeenCalled();
     });
 
-    it.each(['', 'abc', '501,', '501,x'])(
-      '503 con OPENMAINT_MAINTENANCE_TEAM_IDS=%p, sin tocar la fuente',
+    it('incluye a empleados de cualquier equipo y sin equipo; los configurados primero', async () => {
+      store.employees.push(
+        { ...employee(12, 'Aaron', 700), _Team_description: 'Limpieza' },
+        { ...employee(13, 'Bea', 0), Team: null, _Team_description: null },
+      );
+
+      const res = await get(
+        `${API}/technicians?from=2026-09-01T00:00:00Z&to=2026-09-02T00:00:00Z`,
+      ).expect(200);
+
+      expect(res.body.data.map((t: { name: string }) => t.name)).toEqual([
+        'Ana Gómez',
+        'Luis Pérez',
+        'Aaron',
+        'Bea',
+      ]);
+      expect(res.body.data[3].team).toBeNull();
+    });
+
+    it.each(['', 'abc', '501,'])(
+      'responde 200 con OPENMAINT_MAINTENANCE_TEAM_IDS=%p',
       async (value) => {
         await withEnv(value, async () => {
           const res = await get(
             `${API}/technicians?from=2026-05-01T00:00:00Z&to=2026-05-02T00:00:00Z`,
-          ).expect(503);
+          ).expect(200);
 
-          expect(JSON.stringify(res.body)).toContain(
-            'El equipo de mantenimiento no está configurado',
-          );
+          expect(res.body.data).toHaveLength(2);
         });
-
-        expect(mocks.openmaint.getEmployees).not.toHaveBeenCalled();
-        expect(mocks.correctiveOpenmaint.search).not.toHaveBeenCalled();
       },
     );
 

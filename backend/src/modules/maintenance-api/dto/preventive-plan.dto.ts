@@ -29,7 +29,7 @@ export class PreventivePlanFieldsDto {
   @ApiPropertyOptional({
     type: 'integer',
     minimum: 1,
-    description: 'Técnico de un equipo de mantenimiento',
+    description: 'Empleado de la empresa, de cualquier equipo; no proveedor',
   })
   @Optional()
   @IsPositiveInt()

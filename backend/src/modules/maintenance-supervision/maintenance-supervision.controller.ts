@@ -150,10 +150,14 @@ export class MaintenanceSupervisionController {
   })
   @ApiParam({ name: 'id', type: 'integer' })
   @ApiResponse({ status: 201, description: 'Correctivo asignado' })
-  @ApiResponse({ status: 400, description: 'Falta el inicio previsto' })
+  @ApiResponse({
+    status: 400,
+    description: 'Falta el inicio previsto o teamId inexistente',
+  })
   @ApiResponse({
     status: 409,
-    description: 'El correctivo no está en asignación',
+    description:
+      'El correctivo no está en asignación, o el destino es proveedor o cliente',
   })
   @ApiResponse({ status: 502, description: 'OpenMAINT no aplicó el avance' })
   async assignCorrective(
@@ -207,6 +211,10 @@ export class MaintenanceSupervisionController {
   })
   @ApiParam({ name: 'id', type: 'integer' })
   @ApiResponse({ status: 201, description: 'Preventivo asignado' })
+  @ApiResponse({
+    status: 409,
+    description: 'No está en planificación o el destino es proveedor o cliente',
+  })
   async assignPreventive(
     @Headers('authorization') sessionId: string,
     @Param('id', ParseIntPipe) id: number,
@@ -243,14 +251,20 @@ export class MaintenanceSupervisionController {
     description:
       'No mueve el flujo. `teamId` es opcional y solo se aplica en los pasos ' +
       'que declaran `Team` escribible — en correctivo, `CM02-Assignment` y ' +
-      '`CM07-Management`; fuera de ahí se ignora y se registra en el log. El ' +
-      'cesionario se valida contra el equipo de destino. Rechaza con 409 si el ' +
-      'trabajo lo atiende un proveedor o si la persona no es de ese equipo.',
+      '`CM07-Management`; fuera de ahí se ignora y se registra en el log. Puede ' +
+      'ser cualquier empleado de la empresa. Sin `teamId`, se escribe el equipo ' +
+      'del empleado solo si la orden no tiene equipo. Rechaza con 409 si el ' +
+      'trabajo lo atiende un proveedor o el destino es proveedor o cliente, y ' +
+      'con 400 si `teamId` no es un equipo existente.',
   })
   @ApiParam({ name: 'kind', enum: ['corrective', 'preventive'] })
   @ApiParam({ name: 'id', type: 'integer' })
   @ApiResponse({ status: 200, description: 'Cesionario actualizado' })
-  @ApiResponse({ status: 409, description: 'Proveedor o equipo distinto' })
+  @ApiResponse({ status: 400, description: 'teamId inexistente' })
+  @ApiResponse({
+    status: 409,
+    description: 'Proveedor o cliente (origen o destino)',
+  })
   async updateAssignee(
     @Headers('authorization') sessionId: string,
     @Param('kind') kind: string,

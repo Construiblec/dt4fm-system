@@ -509,17 +509,14 @@ describe('MaintenanceReadService', () => {
     });
 
     beforeEach(() => {
-      openmaint.getEmployees.mockImplementation((_sid: string, team: number) =>
-        Promise.resolve({
-          data:
-            team === 501
-              ? [employee(9, 'Luis Pérez'), employee(10, 'Ana Gómez')]
-              : [
-                  employee(9, 'Luis Pérez'),
-                  employee(11, 'Proveedor SA', { _type: 'SupplierEmployee' }),
-                ],
-        }),
-      );
+      openmaint.getEmployees.mockResolvedValue({
+        data: [
+          employee(9, 'Luis Pérez'),
+          employee(10, 'Ana Gómez'),
+          employee(11, 'Proveedor SA', { _type: 'SupplierEmployee' }),
+          employee(12, 'Cliente SA', { _type: 'CustomerEmployee' }),
+        ],
+      });
     });
 
     it('agrupa la agenda por técnico y reparte planificadas, ejecución y sin fecha', async () => {
@@ -559,11 +556,7 @@ describe('MaintenanceReadService', () => {
 
       const data = await service.technicians(range);
 
-      expect(data.map((t) => t.name)).toEqual([
-        'Ana Gómez',
-        'Luis Pérez',
-        'Proveedor SA',
-      ]);
+      expect(data.map((t) => t.name)).toEqual(['Ana Gómez', 'Luis Pérez']);
       const luis = data.find((t) => t.id === 9);
       expect(luis).toMatchObject({
         team: { id: 501, name: 'Mantenimiento' },
@@ -578,7 +571,8 @@ describe('MaintenanceReadService', () => {
       expect(data.find((t) => t.id === 10)?.unscheduled).toEqual([
         expect.objectContaining({ kind: 'preventive', id: 7 }),
       ]);
-      expect(data.find((t) => t.id === 11)?.isSupplier).toBe(true);
+      // Proveedores y clientes no se listan.
+      expect(data.find((t) => t.id === 11 || t.id === 12)).toBeUndefined();
       // La orden de alguien fuera de los equipos no aparece en nadie.
       expect(JSON.stringify(data)).not.toContain('CM.2026.4');
     });
@@ -641,20 +635,33 @@ describe('MaintenanceReadService', () => {
       );
     });
 
-    it.each([undefined, '', '  ', 'abc', '501,', '501,x', '0'])(
-      '503 si OPENMAINT_MAINTENANCE_TEAM_IDS es %p, sin tocar la fuente',
+    it.each([undefined, '', 'abc'])(
+      'sin equipos configurados (%p) lista a todos los empleados',
       async (value) => {
         config.get.mockReturnValue(value);
 
-        await expect(service.technicians(range)).rejects.toThrow(
-          'El equipo de mantenimiento no está configurado',
-        );
-        await expect(service.technicians(range)).rejects.toBeInstanceOf(
-          ServiceUnavailableException,
-        );
-        expect(openmaint.getEmployees).not.toHaveBeenCalled();
+        const data = await service.technicians(range);
+
+        expect(data).toHaveLength(2);
+        expect(openmaint.getEmployees).toHaveBeenCalledTimes(1);
       },
     );
+
+    it('incluye empleados de cualquier equipo y pone primero los configurados', async () => {
+      config.get.mockReturnValue('501');
+      openmaint.getEmployees.mockResolvedValue({
+        data: [
+          employee(20, 'Álvaro', { Team: 700, _Team_description: 'Limpieza' }),
+          employee(21, 'Zoe'),
+          employee(22, 'Sin equipo', { Team: null }),
+        ],
+      });
+
+      const data = await service.technicians(range);
+
+      expect(data.map((t) => t.name)).toEqual(['Zoe', 'Álvaro', 'Sin equipo']);
+      expect(data[2].team).toBeNull();
+    });
 
     it('si hay más empleados que los leídos, error y no una lista incompleta', async () => {
       openmaint.getEmployees.mockResolvedValue({

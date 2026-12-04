@@ -26,3 +26,10 @@ export const isMaintenanceSupervisorRole = (role?: string): boolean =>
  * equipo, así que sus mantenimientos no son reasignables.
  */
 export const SUPPLIER_EMPLOYEE_TYPE = 'SupplierEmployee';
+
+/** Subclase de `Employee` de un cliente: tampoco es personal de la empresa. */
+export const CUSTOMER_EMPLOYEE_TYPE = 'CustomerEmployee';
+
+/** Proveedores y clientes no son asignables ni se reasignan. */
+export const isExternalEmployeeType = (type?: string | null): boolean =>
+  type === SUPPLIER_EMPLOYEE_TYPE || type === CUSTOMER_EMPLOYEE_TYPE;

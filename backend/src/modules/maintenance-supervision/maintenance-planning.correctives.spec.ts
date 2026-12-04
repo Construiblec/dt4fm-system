@@ -810,22 +810,19 @@ describe('MaintenancePlanningService (correctivos)', () => {
 
       expect(error).toMatchObject({ status: 409 });
       expect(error.message).toBe(
-        'El técnico actual no es un técnico de mantenimiento o es un proveedor; reasignarlo antes de reprogramar',
+        'El técnico actual no es un empleado asignable o es un proveedor; reasignarlo antes de reprogramar',
       );
       expect(gateway.advance).not.toHaveBeenCalled();
     });
 
-    it('cambiar de equipo en asignación con el técnico puesto de otro equipo: 409', async () => {
+    it('cambiar de equipo en asignación con el técnico puesto de otro equipo: se guarda', async () => {
       const { service, gateway } = build([
         order(10, 'Assignment', { Assignee: 7 }),
       ]);
 
-      const error = await failureOf(
-        service.update('corrective', 10, { teamId: 502 }, 'c'),
-      );
+      await service.update('corrective', 10, { teamId: 502 }, 'c');
 
-      expect(error).toMatchObject({ status: 409 });
-      expect(gateway.saveFields).not.toHaveBeenCalled();
+      expect(gateway.saveFields).toHaveBeenCalled();
     });
 
     it('un despacho sin confirmar avisa de que pudo quedar iniciado', async () => {

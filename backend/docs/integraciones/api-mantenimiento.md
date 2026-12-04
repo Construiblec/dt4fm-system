@@ -282,13 +282,13 @@ Preventivos:
 
 ### `GET technicians`
 
-Los técnicos de los equipos de mantenimiento y las órdenes **abiertas que ya tienen asignadas**, correctivos y preventivos. Sin parámetros, hoy y mañana (UTC-5). `from` y `to` son instantes con zona, van **juntos**, forman un rango `[from, to)` y abarcan 14 días como máximo. Respuesta: `{ data, meta: { from, to } }`, con `meta` en UTC.
+Todos los empleados de la empresa, de cualquier equipo (o sin equipo), y las órdenes **abiertas que ya tienen asignadas**, correctivos y preventivos. Sin parámetros, hoy y mañana (UTC-5). `from` y `to` son instantes con zona, van **juntos**, forman un rango `[from, to)` y abarcan 14 días como máximo. Respuesta: `{ data, meta: { from, to } }`, con `meta` en UTC.
 
 | Campo | Significado |
 |---|---|
 | `id`, `name` | Técnico. `id` es el `employeeId` de los cambios; si no tiene nombre, `name` trae su id |
-| `team` | Equipo `{ id, name }`; es el `teamId` de los cambios |
-| `isSupplier` | `true`: es un proveedor externo. **No se le puede asignar ni quitar una orden por esta API** |
+| `team` | Equipo `{ id, name }`, o `null` si no tiene; es el `teamId` de los cambios |
+| `isSupplier` | Siempre `false`: proveedores y clientes no se listan. **No se les puede asignar ni quitar una orden por esta API** |
 | `inExecution[]` | `{ kind, id }` de las órdenes en fase `Execution` que tiene ahora, sea cual sea su fecha. Un preventivo suspendido no cuenta |
 | `correctives[]` | Correctivos abiertos con inicio previsto dentro del rango |
 | `preventives[]` | Preventivos abiertos con inicio previsto dentro del rango |
@@ -298,7 +298,7 @@ Cada orden trae `id`, `number`, `title`, `status`, `building`, `plannedStartTime
 
 **La disponibilidad es solo eso:** órdenes asignadas. No hay turnos, horarios laborales, vacaciones, ausencias ni tiempos de traslado, y las órdenes traen solo el inicio previsto, sin fin ni duración: sirve para ver cuántas órdenes tiene cada técnico y cuándo empiezan, no para calcular huecos exactos. Un técnico sin órdenes puede no estar trabajando. Las horas laborables y las duraciones las debe indicar una persona.
 
-Los equipos disponibles para `teamId` son los que aparecen en `technicians[].team`. Si los equipos de mantenimiento no están configurados en el backend, responde 503. Si hay más órdenes abiertas asignadas de las que la consulta puede leer, responde 502 y no devuelve datos parciales: repetir no lo resuelve y la agenda se lee completa, así que acotar `from` y `to` tampoco; avisar a quien administra el backend.
+Los equipos disponibles para `teamId` son los que aparecen en `technicians[].team`. Los equipos de mantenimiento configurados en el backend, si los hay, solo van primero en el orden; no restringen quién aparece. Si hay más órdenes abiertas asignadas de las que la consulta puede leer, responde 502 y no devuelve datos parciales: repetir no lo resuelve y la agenda se lee completa, así que acotar `from` y `to` tampoco; avisar a quien administra el backend.
 
 ### `GET corrective-categories`
 
@@ -318,8 +318,8 @@ Correctivos:
 
 | Campo | Valor | En la lectura es |
 |---|---|---|
-| `employeeId` | Entero ≥ 1; técnico de `technicians`, que no sea proveedor | `assignee.id` |
-| `teamId` | Entero ≥ 1; equipo de `technicians[].team`. El técnico debe pertenecerle | `team.id` |
+| `employeeId` | Entero ≥ 1; empleado de `technicians`, de cualquier equipo, que no sea proveedor | `assignee.id` |
+| `teamId` | Entero ≥ 1; equipo de `technicians[].team`; no hace falta que sea el del empleado | `team.id` |
 | `plannedStartTime` | Instante con zona | `plannedStartTime` |
 | `priority` | `Critical`, `High`, `Medium` o `Low` | `priority.code` |
 | `categoryId` y `subcategoryId` | Enteros ≥ 1; de `corrective-categories`. Van **siempre juntos** (400 si va uno solo). La subcategoría debe pertenecer a la categoría: 400 («La subcategoría no pertenece a la categoría elegida») | `category.id`, `subcategory.id` |
@@ -330,13 +330,13 @@ Preventivos:
 
 | Campo | Valor | En la lectura es |
 |---|---|---|
-| `employeeId` | Entero ≥ 1; técnico de `technicians`, que no sea proveedor | `assignee.id` |
+| `employeeId` | Entero ≥ 1; empleado de `technicians`, de cualquier equipo, que no sea proveedor | `assignee.id` |
 | `plannedStartTime` | Instante con zona | `plannedStartTime` |
 | `notes` | Texto de 1 a 500 caracteres. Ver «Notas» | `log[].note` |
 
 En un preventivo, `teamId`, `priority` y el resto de campos del correctivo responden 400: el equipo lo define el plan.
 
-- **Técnico:** debe existir y ser de un equipo de mantenimiento (400 si no); un proveedor da 409, tanto como destino como cuando es quien tiene la orden (no se le quita). Con `employeeId` en un correctivo (en `Assignment`, `Assigned`, `Execution` y `Management`), el técnico debe pertenecer al `teamId` enviado o, si no se envía, al equipo de la orden (409). Si la orden no tiene equipo, al asignar se le pone el del técnico. Un `teamId` que no es de mantenimiento da 400.
+- **Técnico:** debe existir (400 si no) y puede ser de cualquier equipo; un proveedor da 409, tanto como destino como cuando es quien tiene la orden (no se le quita). En un correctivo, el equipo de la orden y el del empleado pueden diferir. Regla del equipo: un `teamId` enviado gana; si no se envía, se escribe el del empleado solo si la orden no tiene equipo, y si lo tiene se conserva. Proveedores y clientes dan 409. Un `teamId` que no corresponde a ningún equipo existente da 400.
 - **Fecha:** se guarda al segundo. No se comprueba que sea futura ni que haya hueco: comparar con `technicians` antes de enviar.
 - **Cambiar la categoría reescribe el `title`** con el nombre de la subcategoría, o con `otherDescription` si es «Otro».
 - **Notas:** solas responden 400 («Las notas solo se registran junto con un cambio de técnico o una cancelación»). Se guardan como nota del paso, con el prefijo `[API · <cliente>]`, solo en los cambios que avanzan el flujo: asignar, cambiar el técnico de un correctivo asignado o empezado, cambiar el técnico de un preventivo suspendido, y cancelar (el `reason`). En un simple guardado (por ejemplo, la fecha de un correctivo por asignar o el técnico de un preventivo en `Acceptance`) no queda en ninguna parte y llega el aviso `notes_not_saved`. Sin `notes`, la nota describe el paso («Asignación de técnico», «Cambio de técnico»). Los guardados simples no dejan rastro en `log`.
@@ -348,7 +348,7 @@ Correctivos:
 | Fase | Con `employeeId` | Con otros campos |
 |---|---|---|
 | `Assignment` | **Asigna**: avanza a `Assigned`, con los campos enviados fusionados con los de la orden. Exige fecha, prioridad y categoría con subcategoría, ya presentes o enviadas (400 «Faltan: …» y no se escribe nada). Enviar el mismo técnico que ya tiene lo despacha igualmente | Sin `employeeId`, **solo guarda** `teamId`, `plannedStartTime`, `priority`, categoría y `otherDescription`, sin asignar. Si ya hay un técnico puesto sin despachar, llega `not_dispatched` |
-| `Assigned` | Cambia el técnico, solo a uno del mismo equipo de la orden (409 si es de otro). La orden sigue en `Assigned` y sin inicio real | `plannedStartTime`, `priority`, categoría o `teamId` (con o sin técnico): **409 mientras no esté disponible la vía de reprogramación**. Con ella disponible, la orden vuelve a asignación y se asigna de nuevo con los valores fusionados; el técnico actual debe seguir siendo válido (409 si no) |
+| `Assigned` | Cambia el técnico, a cualquier empleado que no sea proveedor. La orden sigue en `Assigned` y sin inicio real | `plannedStartTime`, `priority`, categoría o `teamId` (con o sin técnico): **409 mientras no esté disponible la vía de reprogramación**. Con ella disponible, la orden vuelve a asignación y se asigna de nuevo con los valores fusionados; el técnico actual debe seguir siendo válido (409 si no) |
 | `Execution` | Cambia el técnico y la orden sigue empezada, con aviso `started` | 409 («El correctivo ya empezó: solo se puede cambiar el técnico») |
 | `Management` | Cambia el técnico, y con `teamId` también el equipo | `plannedStartTime`, `priority` y categoría: 409 |
 | `Opening`, `Estimate`, `Control` | 409 con cambios; sin cambios, `unchanged` | 409 |
@@ -528,7 +528,7 @@ $plan = @{ dryRun = $true; changes = @(
 
 1. **`GET technicians`:** agenda de cada técnico, sus `unscheduled` y los equipos (§6). Si hay correctivos por asignar, `GET corrective-categories`.
 2. **Listado de lo pendiente:** correctivos con `status=Assignment` y preventivos con `status=Planning`. Seguir todas las páginas.
-3. **Completar lo que falta** en cada correctivo: `plannedStartTime`, `priority` y `category`/`subcategory` en `null` deben enviarse junto con `employeeId`, o el cambio da 400. Elegir un técnico del mismo equipo que la orden (`team`).
+3. **Completar lo que falta** en cada correctivo: `plannedStartTime`, `priority` y `category`/`subcategory` en `null` deben enviarse junto con `employeeId`, o el cambio da 400. Se puede elegir a cualquier empleado que no sea proveedor; el equipo de la orden es independiente.
 4. **`POST …/plans` con `dryRun: true`**, uno por tipo, y revisar `results` y `warnings`.
 5. **`POST …/plans`** con el mismo cuerpo y `dryRun: false`.
 6. **Revisar `results` y `warnings`:** reenviar `not_attempted` y tratar cada `failed`.
@@ -547,17 +547,17 @@ El cuerpo es JSON: `{ statusCode, message, error? }`; `message` puede ser un tex
 
 | Código | Causa | Qué hace el agente |
 |---|---|---|
-| 400 | Parámetro, campo o id inválido o desconocido; `Idempotency-Key` inválida; `unitId` y `commonAreaId` juntos o «Otro» sin `shortDescription` al crear; técnico que no es de un equipo de mantenimiento; `teamId` que no es de mantenimiento; categoría o subcategoría inexistente, o subcategoría que no pertenece a la categoría («La subcategoría no pertenece a la categoría elegida»); faltan fecha, prioridad o categoría para asignar | Leer `message`, corregir y repetir. No reintentar igual |
+| 400 | Parámetro, campo o id inválido o desconocido; `Idempotency-Key` inválida; `unitId` y `commonAreaId` juntos o «Otro» sin `shortDescription` al crear; técnico inexistente; `teamId` que no es un equipo existente; categoría o subcategoría inexistente, o subcategoría que no pertenece a la categoría («La subcategoría no pertenece a la categoría elegida»); faltan fecha, prioridad o categoría para asignar | Leer `message`, corregir y repetir. No reintentar igual |
 | 401 | Clave ausente o inválida | No reintentar. Comprobar que la variable está definida **sin mostrarla** y avisar a la persona |
 | 403 | Clave de lectura en una ruta de escritura | No reintentar. Usar `DT4FM_WRITE_API_KEY` si existe; si no, avisar a la persona |
 | 404 | La orden o el archivo no existe, o el archivo no es de esa orden | Revisar el id y el tipo (un id de correctivo no sirve en `preventives`); refrescar la ficha si era un archivo. Si `message` empieza por `Cannot`, la ruta o el método están mal |
-| 409 | Una `Idempotency-Key` cuya petición sigue en curso o terminó sin confirmarse (el correctivo puede existir); la fase no admite el cambio; proveedor como origen o destino; técnico de otro equipo; reprogramar o cancelar un correctivo asignado sin la vía disponible; la orden cambió mientras se enviaba | No reintentar. Informar la fase y el `message`; releer si la orden cambió |
+| 409 | Una `Idempotency-Key` cuya petición sigue en curso o terminó sin confirmarse (el correctivo puede existir); la fase no admite el cambio; proveedor o cliente como origen o destino; reprogramar o cancelar un correctivo asignado sin la vía disponible; la orden cambió mientras se enviaba | No reintentar. Informar la fase y el `message`; releer si la orden cambió |
 | 422 | `Idempotency-Key` usada antes con otro cuerpo u otra ruta | Usar una clave nueva para una petición distinta |
 | 429 | Cupo agotado, o demasiadas claves inválidas desde la misma IP (20 por minuto) | Esperar lo que diga `Retry-After` (60 s) y repetir una vez |
 | 502 al leer | No se pudo leer la información | Esperar unos 10 s y repetir hasta 2 veces. **No significa «no hay órdenes»** |
 | 502 al escribir | No se pudo leer, no se pudo confirmar el cambio o la creación, o falló el segundo paso de una cadena. Mensajes: «No se pudo confirmar el cambio en la fuente de datos: comprobar antes de repetir», «No se pudo confirmar el resultado; comprobar antes de repetir», «No se pudo comprobar quién atiende la orden: comprobar antes de repetir» | **Releer antes de repetir** (§7) |
 | 502 «La fuente de datos aceptó la petición pero no aplicó el cambio» | Al releer, el cambio no figura: no se guardó nada | Informar; repetir una vez si el cambio sigue siendo válido |
-| 503 | API o escritura sin configurar, equipos de mantenimiento sin configurar, planificación no disponible, o demasiadas consultas en curso | No insistir. Si `message` dice que hay demasiadas consultas en curso, esperar unos 10 s y repetir; si dice que no está configurada o configurado, avisar a la persona; si no, repetir una vez pasados 5 min |
+| 503 | API o escritura sin configurar, planificación no disponible, o demasiadas consultas en curso | No insistir. Si `message` dice que hay demasiadas consultas en curso, esperar unos 10 s y repetir; si dice que no está configurada o configurado, avisar a la persona; si no, repetir una vez pasados 5 min |
 | 504 al leer | Se agotó el plazo | Repetir una vez con `limit` menor o un rango más corto |
 | 504 al escribir | Se agotó el plazo; el cambio puede haberse guardado | **Releer antes de repetir** (§7) |
 | 500 u otro | Inesperado | Al leer, repetir una vez; al escribir, releer antes. Si sigue, avisar con el `X-Request-Id` |
