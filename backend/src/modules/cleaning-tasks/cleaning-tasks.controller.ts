@@ -186,7 +186,7 @@ export class CleaningTasksController {
     @Headers('x-session-token') sessionToken: string,
   ) {
     await this.requireCoordinator(sessionToken);
-    return this.cleaningTasksService.getCheckouts(query);
+    return this.cleaningTasksService.getCheckouts(query, sessionToken);
   }
 
   /**
@@ -216,7 +216,7 @@ export class CleaningTasksController {
   ) {
     this.requireSessionToken(sessionToken);
     await this.requireCoordinatorRole(sessionToken);
-    return this.cleaningTasksService.previewCheckouts(query);
+    return this.cleaningTasksService.previewCheckouts(query, sessionToken);
   }
 
   // ─── Sincronización Hostaway → OpenMAINT ──────────────────────────────────
@@ -321,7 +321,7 @@ export class CleaningTasksController {
     @Query('date') date?: string,
   ) {
     await this.requireCoordinator(sessionToken);
-    return this.cleaningTasksService.getCleaningTasks(date);
+    return this.cleaningTasksService.getCleaningTasks(date, sessionToken);
   }
 
   @Post()
@@ -468,7 +468,7 @@ export class CleaningTasksController {
         'El rol no tiene acceso a la lista de empleados de limpieza',
       );
     }
-    return this.cleaningTasksService.listCleaningEmployees();
+    return this.cleaningTasksService.listCleaningEmployees(sessionToken);
   }
 
   @Get('checklists')
@@ -910,6 +910,12 @@ export class CleaningTasksController {
     const sessionToken = tokenFromHeader ?? tokenFromQuery;
     if (!sessionToken) {
       throw new UnauthorizedException('Session token is required');
+    }
+
+    // Supervisión y coordinación no abren adjuntos de limpiezas de prueba.
+    const role = await this.sessionRoleService.resolveRole(sessionToken);
+    if (isSupervisorOrCoordinatorRole(role ?? undefined)) {
+      await this.cleaningTasksService.assertTaskVisible(taskId, sessionToken);
     }
 
     return this.cleaningTasksService.streamAttachment(

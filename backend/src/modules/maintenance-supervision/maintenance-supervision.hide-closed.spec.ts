@@ -9,6 +9,7 @@ import {
   PM_OPEN_STATUS_IDS,
   PM_STATUS_IDS,
 } from '../preventive-maintenance/constants/preventive-maint.constants';
+import { createTestDataVisibilityMock } from '../../../test/mocks/gateways.mock';
 import { MaintenanceSupervisionService } from './maintenance-supervision.service';
 
 const statusIdsOf = (mock: jest.Mock): unknown =>
@@ -52,6 +53,7 @@ describe('MaintenanceSupervisionService hideClosed', () => {
       {} as never,
       {} as never,
       {} as never,
+      createTestDataVisibilityMock() as never,
     );
   });
 

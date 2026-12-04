@@ -15,6 +15,7 @@ import {
 import { describeError } from '../../common/logging/describe-error.util';
 import { MaintCategoryCatalogService } from '../../integrations/openmaint/maint-category-catalog.service';
 import { OpenmaintService } from '../../integrations/openmaint/openmaint.service';
+import { TestDataVisibilityService } from '../../integrations/openmaint/test-data-visibility.service';
 import { CleaningTasksSessionService } from '../cleaning-tasks/cleaning-tasks.session.service';
 import {
   PreventiveChecklistItem,
@@ -93,6 +94,7 @@ export class MaintenanceReadService implements MaintenanceReadContract {
     private readonly checklist: PreventiveChecklistService,
     private readonly session: CleaningTasksSessionService,
     private readonly config: ConfigService,
+    private readonly testData: TestDataVisibilityService,
   ) {
     this.flows = { corrective, preventive } as Record<
       MaintenanceKind,
@@ -361,6 +363,8 @@ export class MaintenanceReadService implements MaintenanceReadContract {
         throw missing ? notFound() : error;
       });
     if (!card) throw notFound();
+    // Sin usuario en la API de integraciones: lo de prueba no existe.
+    if (await this.testData.isHiddenSite(card.Site)) throw notFound();
     return card;
   }
 
@@ -426,13 +430,21 @@ export class MaintenanceReadService implements MaintenanceReadContract {
       : { value: null, unresolved: true };
   }
 
-  private readEmployees(
+  private async readEmployees(
     sessionId: string,
     limiter: ReadLimiter,
   ): Promise<MaintenanceEmployee[]> {
-    return loadMaintenanceEmployees(this.openmaint, sessionId, (read) =>
-      limiter.run(read),
+    const employees = await loadMaintenanceEmployees(
+      this.openmaint,
+      sessionId,
+      (read) => limiter.run(read),
     );
+    const hidden = await Promise.all(
+      employees.map((e) =>
+        this.testData.isHiddenPerson({ id: e.id, teamId: e.team?.id }),
+      ),
+    );
+    return employees.filter((_, index) => !hidden[index]);
   }
 
   /** Todas las órdenes abiertas con cesionario; superar el tope es un error. */

@@ -9,6 +9,7 @@ import { OpenmaintUsersService } from './openmaint.users.service';
 import { SessionRoleService } from './session-role.service';
 import { UnitResolverService } from './unit-resolver.service';
 import { MaintCategoryCatalogService } from './maint-category-catalog.service';
+import { TestDataVisibilityService } from './test-data-visibility.service';
 
 @Module({
   imports: [HttpModule],
@@ -22,6 +23,7 @@ import { MaintCategoryCatalogService } from './maint-category-catalog.service';
     SessionRoleService,
     UnitResolverService,
     MaintCategoryCatalogService,
+    TestDataVisibilityService,
   ],
   exports: [
     OpenmaintClient,
@@ -33,6 +35,7 @@ import { MaintCategoryCatalogService } from './maint-category-catalog.service';
     SessionRoleService,
     UnitResolverService,
     MaintCategoryCatalogService,
+    TestDataVisibilityService,
   ],
 })
 export class OpenmaintModule {}

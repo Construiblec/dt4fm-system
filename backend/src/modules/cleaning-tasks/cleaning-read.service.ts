@@ -45,6 +45,7 @@ import { CleaningTasksService } from './cleaning-tasks.service';
 import { CleaningTasksSessionService } from './cleaning-tasks.session.service';
 import { PHASE_IDS, PHASE_NAMES } from './constants/phase.constants';
 import { resolveAttachmentOrigin } from './constants/supervision-evidence.constants';
+import { TestDataVisibilityService } from '../../integrations/openmaint/test-data-visibility.service';
 import { isFixPhoto } from './constants/supervision.constants';
 import { extractCleaningEvents } from './utils/cleaning-events.util';
 import type { SupervisionPoint } from './utils/supervision-checklist.util';
@@ -115,6 +116,7 @@ export class CleaningReadService implements CleaningReadContract {
     private readonly supervisionsGateway: CleaningSupervisionsOpenmaintService,
     private readonly session: CleaningTasksSessionService,
     private readonly config: ConfigService,
+    private readonly testData: TestDataVisibilityService,
   ) {}
 
   /** Corte de las marcas viejas escritas en UTC; ver `CLEANING_LOG_TZ_CUTOFF`. */
@@ -136,7 +138,11 @@ export class CleaningReadService implements CleaningReadContract {
     return this.execute('list', 'read', async (limiter) => {
       const [response, recent] = await Promise.all([
         limiter.run(() =>
-          this.tasksGateway.getAllTasks({ ...filters, sort: 'newest' }),
+          this.tasksGateway.getAllTasks({
+            ...filters,
+            sort: 'newest',
+            hideTestData: true,
+          }),
         ),
         limiter.run(() =>
           this.supervisionsGateway.findRecent(RECENT_SUPERVISIONS, true),
@@ -275,6 +281,7 @@ export class CleaningReadService implements CleaningReadContract {
             limit: EVENTS_PAGE,
             offset,
             sort: 'newest',
+            hideTestData: true,
           }),
         ),
       );
@@ -474,6 +481,8 @@ export class CleaningReadService implements CleaningReadContract {
         throw missing ? notFound() : error;
       });
     if (!response?.data) throw notFound();
+    // Sin usuario en la API de integraciones: lo de prueba no existe.
+    if (await this.testData.isHiddenUnit(response.data.Unit)) throw notFound();
     return response.data;
   }
 

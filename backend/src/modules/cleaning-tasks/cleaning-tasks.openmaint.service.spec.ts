@@ -1,5 +1,6 @@
 import { InternalServerErrorException } from '@nestjs/common';
 import { CleaningTasksOpenmaintService } from './cleaning-tasks.openmaint.service';
+import { createTestDataVisibilityMock } from '../../../test/mocks/gateways.mock';
 
 /**
  * Checklist con el archivo de `Plantilla` perdido en el DMS: openMAINT responde
@@ -24,7 +25,11 @@ const buildService = (get: jest.Mock) => {
     getSessionId: jest.fn().mockResolvedValue('session'),
     refreshSession: jest.fn(),
   } as never;
-  return new CleaningTasksOpenmaintService(client, sessionService);
+  return new CleaningTasksOpenmaintService(
+    client,
+    sessionService,
+    createTestDataVisibilityMock() as never,
+  );
 };
 
 /** Simula openMAINT: la lista completa y la tarjeta rota fallan; con `attrs` responde. */
@@ -440,6 +445,7 @@ describe('CleaningTasksOpenmaintService — adjuntos con la sesión interna', ()
         getSessionId: jest.fn().mockResolvedValue('session'),
         refreshSession: jest.fn(),
       } as never,
+      createTestDataVisibilityMock() as never,
     );
 
   it('lista con la sesión de servicio y no envuelve el error', async () => {
@@ -631,5 +637,60 @@ describe('CleaningTasksOpenmaintService — lecturas estrictas', () => {
 
     expect(error).toBeInstanceOf(InternalServerErrorException);
     expect((error as Error).message).not.toMatch(/openmaint/i);
+  });
+});
+
+describe('CleaningTasksOpenmaintService — datos de prueba', () => {
+  const build = () => {
+    const get = jest.fn().mockResolvedValue({ data: [] });
+    const testData = createTestDataVisibilityMock();
+    testData.unitExclusionConditions.mockResolvedValue([
+      { simple: { attribute: 'Unit', operator: 'notequal', value: ['900'] } },
+    ]);
+    const service = new CleaningTasksOpenmaintService(
+      { get } as never,
+      { getSessionId: jest.fn().mockResolvedValue('session') } as never,
+      testData as never,
+    );
+    return { get, service, testData };
+  };
+  const filterOf = (path: string): unknown =>
+    JSON.parse(decodeURIComponent(path.split('filter=')[1])) as unknown;
+
+  it('con hideTestData excluye las unidades de edificios de prueba', async () => {
+    const { get, service } = build();
+
+    await service.getAllTasks({ hideTestData: true });
+
+    expect(filterOf((get.mock.calls as [string][])[0][0])).toEqual({
+      attribute: {
+        simple: { attribute: 'Unit', operator: 'notequal', value: ['900'] },
+      },
+    });
+  });
+
+  it('con hideTestData también quita de la página las unidades ocultas', async () => {
+    const { get, service, testData } = build();
+    get.mockResolvedValue({
+      data: [
+        { _id: 1, Unit: 900 },
+        { _id: 2, Unit: 5 },
+      ],
+    });
+    testData.filterCards.mockImplementation((cards: { Unit: number }[]) =>
+      Promise.resolve(cards.filter((c) => c.Unit !== 900)),
+    );
+
+    const response = await service.getAllTasks({ hideTestData: true });
+
+    expect(response.data?.map((t) => t._id)).toEqual([2]);
+  });
+
+  it('sin hideTestData no filtra', async () => {
+    const { get, service } = build();
+
+    await service.getAllTasks({});
+
+    expect((get.mock.calls as [string][])[0][0]).not.toContain('filter=');
   });
 });

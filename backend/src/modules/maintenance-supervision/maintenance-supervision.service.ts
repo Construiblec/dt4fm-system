@@ -18,6 +18,7 @@ import {
   resolveReporter,
 } from '../../common/utils/corrective-reporter.util';
 import { OpenmaintService } from '../../integrations/openmaint/openmaint.service';
+import { TestDataVisibilityService } from '../../integrations/openmaint/test-data-visibility.service';
 import {
   correctiveTitle,
   MaintCategoryCatalogService,
@@ -159,6 +160,7 @@ export class MaintenanceSupervisionService {
     private readonly pushDispatch: PushDispatchService,
     private readonly equipment: EquipmentOpenmaintService,
     private readonly categories: MaintCategoryCatalogService,
+    private readonly testData: TestDataVisibilityService,
   ) {}
 
   // ── Listados ───────────────────────────────────────────────────────────────
@@ -171,6 +173,7 @@ export class MaintenanceSupervisionService {
       : query.hideClosed
         ? CM_OPEN_STATUS_IDS
         : undefined;
+    const includeTestData = await this.testData.canSeeTestData(sessionId);
 
     const response = await this.call(
       () =>
@@ -179,6 +182,7 @@ export class MaintenanceSupervisionService {
           offset,
           statusIds,
           assigned: query.assigned,
+          includeTestData,
         }),
       'Error al consultar mantenimientos correctivos en OpenMAINT',
     );
@@ -186,8 +190,8 @@ export class MaintenanceSupervisionService {
     const cards = response.data ?? [];
 
     const [pendingReview, unassigned] = await Promise.all([
-      this.countPendingReview(sessionId),
-      this.countUnassigned('corrective', sessionId),
+      this.countPendingReview(sessionId, includeTestData),
+      this.countUnassigned('corrective', sessionId, includeTestData),
     ]);
 
     return {
@@ -223,6 +227,8 @@ export class MaintenanceSupervisionService {
       );
     }
 
+    const includeTestData = await this.testData.canSeeTestData(sessionId);
+
     const response = await this.call(
       () =>
         this.preventive.findAll(sessionId, {
@@ -232,6 +238,7 @@ export class MaintenanceSupervisionService {
           assigned: query.assigned,
           from: query.from,
           to: query.to,
+          includeTestData,
         }),
       'Error al consultar mantenimientos preventivos en OpenMAINT',
     );
@@ -248,7 +255,11 @@ export class MaintenanceSupervisionService {
         // El preventivo no tiene paso de revisión: `PM03-Advance` cierra
         // directo y un proceso cerrado ya no admite acciones.
         pendingReview: null,
-        unassigned: await this.countUnassigned('preventive', sessionId),
+        unassigned: await this.countUnassigned(
+          'preventive',
+          sessionId,
+          includeTestData,
+        ),
       },
     };
   }
@@ -263,16 +274,14 @@ export class MaintenanceSupervisionService {
    */
   async getDetail(sessionId: string, kind: Kind, id: number) {
     if (kind === 'corrective') {
-      return {
-        success: true,
-        data: this.toCorrective(await this.fetchCorrective(sessionId, id)),
-      };
+      const card = await this.fetchCorrective(sessionId, id);
+      await this.assertVisible(sessionId, card.Site);
+      return { success: true, data: this.toCorrective(card) };
     }
 
-    return {
-      success: true,
-      data: this.toPreventive(await this.fetchPreventive(sessionId, id)),
-    };
+    const card = await this.fetchPreventive(sessionId, id);
+    await this.assertVisible(sessionId, card.Site);
+    return { success: true, data: this.toPreventive(card) };
   }
 
   /**
@@ -289,11 +298,11 @@ export class MaintenanceSupervisionService {
    */
   async getEvidence(sessionId: string, kind: Kind, id: number) {
     // Valida de paso que el mantenimiento exista y sea visible para la sesión
-    if (kind === 'corrective') {
-      await this.fetchCorrective(sessionId, id);
-    } else {
-      await this.fetchPreventive(sessionId, id);
-    }
+    const card =
+      kind === 'corrective'
+        ? await this.fetchCorrective(sessionId, id)
+        : await this.fetchPreventive(sessionId, id);
+    await this.assertVisible(sessionId, card.Site);
 
     const attachments = await this.listImageAttachments(sessionId, kind, id);
 
@@ -384,7 +393,14 @@ export class MaintenanceSupervisionService {
       'Error al consultar empleados en OpenMAINT',
     );
 
-    return (response.data ?? []).map((employee) => ({
+    const includeTestData = await this.testData.canSeeTestData(sessionId);
+    const visible = await this.testData.filterCards(
+      response.data ?? [],
+      includeTestData,
+      (employee) => ({ employeeId: employee._id, teamId: employee.Team }),
+    );
+
+    return visible.map((employee) => ({
       id: employee._id,
       name: employee.Description ?? String(employee._id),
       team:
@@ -401,6 +417,7 @@ export class MaintenanceSupervisionService {
   /** Equipos del edificio del correctivo, para elegir el intervenido al asignar. */
   async searchCorrectiveAssets(sessionId: string, id: number, query?: string) {
     const card = await this.fetchCorrective(sessionId, id);
+    await this.assertVisible(sessionId, card.Site);
 
     const assets = await this.call(
       () =>
@@ -1232,10 +1249,14 @@ export class MaintenanceSupervisionService {
     return id;
   }
 
-  private async countPendingReview(sessionId: string): Promise<number | null> {
+  private async countPendingReview(
+    sessionId: string,
+    includeTestData: boolean,
+  ): Promise<number | null> {
     try {
       return await this.corrective.count(sessionId, {
         statusIds: [CM_PENDING_REVIEW_STATUS],
+        includeTestData,
       });
     } catch {
       // El contador es informativo: si falla, el listado sigue sirviendo.
@@ -1251,11 +1272,18 @@ export class MaintenanceSupervisionService {
   private async countUnassigned(
     kind: Kind,
     sessionId: string,
+    includeTestData: boolean,
   ): Promise<number | null> {
     try {
       return kind === 'corrective'
-        ? await this.corrective.count(sessionId, { assigned: false })
-        : await this.preventive.count(sessionId, { assigned: false });
+        ? await this.corrective.count(sessionId, {
+            assigned: false,
+            includeTestData,
+          })
+        : await this.preventive.count(sessionId, {
+            assigned: false,
+            includeTestData,
+          });
     } catch {
       // El contador es informativo: si falla, el listado sigue sirviendo.
       return null;
@@ -1330,6 +1358,16 @@ export class MaintenanceSupervisionService {
     }
 
     return activityId;
+  }
+
+  /** 404 si el edificio es de prueba y el usuario no lo es. */
+  private async assertVisible(sessionId: string, siteId?: number | null) {
+    if (
+      (await this.testData.isHiddenSite(siteId)) &&
+      !(await this.testData.canSeeTestData(sessionId))
+    ) {
+      throw new NotFoundException('Mantenimiento no encontrado');
+    }
   }
 
   private async fetchCorrective(sessionId: string, id: number) {

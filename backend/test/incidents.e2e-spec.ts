@@ -268,6 +268,7 @@ describe('IncidentsController (e2e)', () => {
       expect(mocks.openmaint.getIncidentsByAssignee).toHaveBeenCalledWith(
         'mock-session-id',
         999,
+        undefined,
       );
     });
 

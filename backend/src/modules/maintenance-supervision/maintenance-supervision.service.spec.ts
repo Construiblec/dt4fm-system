@@ -8,6 +8,7 @@ import {
   type CmStatusId,
 } from './constants/corrective-maint.constants';
 import { PM_STATUS_IDS } from '../preventive-maintenance/constants/preventive-maint.constants';
+import { createTestDataVisibilityMock } from '../../../test/mocks/gateways.mock';
 import { MaintenanceSupervisionService } from './maintenance-supervision.service';
 
 const employee = (
@@ -96,6 +97,7 @@ describe('MaintenanceSupervisionService (asignación)', () => {
       pushDispatch as never,
       {} as never,
       categories as never,
+      createTestDataVisibilityMock() as never,
     );
   });
 

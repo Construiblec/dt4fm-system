@@ -13,6 +13,7 @@ import { CleaningPlanningService } from './cleaning-planning.service';
 import type { CleaningTaskCard } from './cleaning-tasks.openmaint.service';
 import { PHASE_IDS } from './constants/phase.constants';
 import { formatLogTimestamp } from './utils/team-log-marks.util';
+import { createTestDataVisibilityMock } from '../../../test/mocks/gateways.mock';
 
 const NOW = Date.parse('2026-11-25T15:00:00Z');
 const TEAM = [
@@ -122,6 +123,7 @@ const build = (cards: Card[] = [task(10)]) => {
     session as never,
     config as never,
     notices as never,
+    createTestDataVisibilityMock() as never,
   );
   const bodies = () => gateway.updateCleaningTask.mock.calls;
   return {

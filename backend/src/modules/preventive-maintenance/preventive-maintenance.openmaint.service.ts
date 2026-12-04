@@ -9,6 +9,7 @@ import {
 } from '../../common/integrations/maint-filter.util';
 import { toImageDataUrl } from '../../common/utils/image-data-url.util';
 import { OpenmaintClient } from '../../integrations/openmaint/openmaint.client';
+import { TestDataVisibilityService } from '../../integrations/openmaint/test-data-visibility.service';
 import {
   PREV_MAINT_TASK_CLASS,
   PREV_MAINT_TASKS_CLASS,
@@ -205,10 +206,13 @@ export type FindAllOptions = FindByAssigneeOptions & {
   from?: string;
   /** Instante hasta el que se acepta `ExpExecStartDate`, incluido. */
   to?: string;
+  /** Incluye lo que cuelga de edificios de prueba; por defecto se oculta. */
+  includeTestData?: boolean;
 };
 
 /** Criterios de `count`. Sin ninguno cuenta todas las instancias. */
 export type PreventiveCountOptions = {
+  includeTestData?: boolean;
   statusIds?: PmStatusId[];
   /** `false` → solo los que no tienen cesionario; `true` → solo los que sí. */
   assigned?: boolean;
@@ -272,7 +276,10 @@ export class PreventiveMaintenanceOpenmaintService {
     PreventiveMaintenanceOpenmaintService.name,
   );
 
-  constructor(private readonly client: OpenmaintClient) {}
+  constructor(
+    private readonly client: OpenmaintClient,
+    private readonly testData: TestDataVisibilityService,
+  ) {}
 
   /** Mantenimientos preventivos asignados a un empleado (`Assignee`). */
   async findByAssignee(
@@ -309,8 +316,20 @@ export class PreventiveMaintenanceOpenmaintService {
    */
   async findAll(
     sessionId: string,
-    { limit, offset, statusIds, assigned, from, to }: FindAllOptions,
+    {
+      limit,
+      offset,
+      statusIds,
+      assigned,
+      from,
+      to,
+      includeTestData,
+    }: FindAllOptions,
   ): Promise<PreventiveMaintCardsResponse> {
+    const hidden = await this.testData.siteExclusionConditions(
+      'Site',
+      includeTestData,
+    );
     const params = new URLSearchParams({
       include_tasklist: 'false',
       onlyGridAttrs: 'true',
@@ -322,6 +341,7 @@ export class PreventiveMaintenanceOpenmaintService {
           this.statusCondition(statusIds),
           this.assignedCondition(assigned),
           this.plannedStartRange(from, to),
+          ...hidden,
         ]),
       ),
     });
@@ -352,12 +372,14 @@ export class PreventiveMaintenanceOpenmaintService {
     options: PreventiveSearchOptions,
   ): Promise<PreventiveMaintCardsResponse> {
     const { limit, offset } = options;
+    // La API de integraciones no tiene usuario: siempre oculta lo de prueba.
+    const hidden = await this.testData.siteExclusionConditions('Site');
     const params = new URLSearchParams({
       include_tasklist: 'false',
       start: String(offset),
       limit: String(limit),
       sort: JSON.stringify([{ property: 'Sorting', direction: 'DESC' }]),
-      filter: JSON.stringify(this.buildSearchFilter(options)),
+      filter: JSON.stringify(this.buildSearchFilter(options, hidden)),
     });
 
     this.logger.log('Consultando preventivos para la API de integraciones');
@@ -375,8 +397,12 @@ export class PreventiveMaintenanceOpenmaintService {
    */
   async count(
     sessionId: string,
-    { statusIds, assigned }: PreventiveCountOptions = {},
+    { statusIds, assigned, includeTestData }: PreventiveCountOptions = {},
   ): Promise<number> {
+    const hidden = await this.testData.siteExclusionConditions(
+      'Site',
+      includeTestData,
+    );
     const params = new URLSearchParams({
       include_tasklist: 'false',
       onlyGridAttrs: 'true',
@@ -386,6 +412,7 @@ export class PreventiveMaintenanceOpenmaintService {
         this.buildFilter([
           this.statusCondition(statusIds),
           this.assignedCondition(assigned),
+          ...hidden,
         ]),
       ),
     });
@@ -720,7 +747,10 @@ export class PreventiveMaintenanceOpenmaintService {
     return equalsCondition(attribute, value);
   }
 
-  private buildSearchFilter(options: PreventiveSearchOptions) {
+  private buildSearchFilter(
+    options: PreventiveSearchOptions,
+    hidden: FilterCondition[] = [],
+  ) {
     const optional = (attribute: string, value?: number) =>
       value === undefined ? null : this.equals(attribute, value);
 
@@ -744,6 +774,7 @@ export class PreventiveMaintenanceOpenmaintService {
       optional('Assignee', options.employeeId),
       optional('Team', options.teamId),
       optional('Site', options.buildingId),
+      ...hidden,
       optional('CI', options.assetId),
       optional('PrevMaintConfig', options.planId),
       instantRange('OpeningDate', options.opened),

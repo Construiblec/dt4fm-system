@@ -427,3 +427,25 @@ export const createMaintCategoryCatalogMock = () => ({
     return Promise.resolve({ category, subcategory });
   }),
 });
+
+/** Sin datos de prueba marcados: no oculta nada; las suites lo ajustan si hace falta. */
+export const createTestDataVisibilityMock = () => ({
+  getSets: jest.fn().mockResolvedValue({
+    sites: new Set<number>(),
+    employees: new Set<number>(),
+    teams: new Set<number>(),
+    units: new Set<number>(),
+  }),
+  canSeeTestData: jest.fn().mockResolvedValue(false),
+  hiddenSiteIds: jest.fn().mockResolvedValue([]),
+  siteExclusionConditions: jest.fn().mockResolvedValue([]),
+  unitExclusionConditions: jest.fn().mockResolvedValue([]),
+  isHiddenSite: jest.fn().mockResolvedValue(false),
+  isHiddenUnit: jest.fn().mockResolvedValue(false),
+  isHiddenEmployee: jest.fn().mockResolvedValue(false),
+  isHiddenTeam: jest.fn().mockResolvedValue(false),
+  isHiddenPerson: jest.fn().mockResolvedValue(false),
+  filterCards: jest
+    .fn<Promise<any[]>, [any[], boolean?, unknown?]>()
+    .mockImplementation((cards) => Promise.resolve(cards)),
+});

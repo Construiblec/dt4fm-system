@@ -13,6 +13,7 @@ import {
   type InstantRange,
 } from '../../common/integrations/maint-filter.util';
 import { OpenmaintClient } from '../../integrations/openmaint/openmaint.client';
+import { TestDataVisibilityService } from '../../integrations/openmaint/test-data-visibility.service';
 import {
   CM_DERIVED_ASSIGNED,
   CM_STATUS_IDS,
@@ -114,6 +115,8 @@ export type FindAllOptions = {
    * tienen; `undefined` → sin filtrar.
    */
   assigned?: boolean;
+  /** Incluye lo que cuelga de edificios de prueba; por defecto se oculta. */
+  includeTestData?: boolean;
 };
 
 export type AdvanceOptions = {
@@ -137,6 +140,7 @@ export type SaveFieldsOptions = {
 
 /** Criterios de `count`. Sin ninguno cuenta todas las instancias. */
 export type CountOptions = {
+  includeTestData?: boolean;
   statusIds?: CmStatusId[];
   /** `false` → solo los que no tienen cesionario; `true` → solo los que sí. */
   assigned?: boolean;
@@ -178,7 +182,10 @@ const INSTANCES_PATH = `/processes/${CORRECTIVE_MAINT_PROCESS}/instances`;
 export class CorrectiveMaintOpenmaintService {
   private readonly logger = new Logger(CorrectiveMaintOpenmaintService.name);
 
-  constructor(private readonly client: OpenmaintClient) {}
+  constructor(
+    private readonly client: OpenmaintClient,
+    private readonly testData: TestDataVisibilityService,
+  ) {}
 
   /**
    * Todos los correctivos visibles para la sesión. A diferencia de
@@ -187,8 +194,12 @@ export class CorrectiveMaintOpenmaintService {
    */
   async findAll(
     sessionId: string,
-    { limit, offset, statusIds, assigned }: FindAllOptions,
+    { limit, offset, statusIds, assigned, includeTestData }: FindAllOptions,
   ): Promise<CorrectiveMaintCardsResponse> {
+    const hidden = await this.testData.siteExclusionConditions(
+      'Site',
+      includeTestData,
+    );
     // Sin `onlyGridAttrs`: la tarjeta necesita planta, área, fin real y la nota
     // de reporte, que no están entre las columnas de la rejilla.
     const params = new URLSearchParams({
@@ -200,6 +211,7 @@ export class CorrectiveMaintOpenmaintService {
         this.buildFilter([
           this.statusCondition(statusIds),
           this.assignedCondition(assigned),
+          ...hidden,
         ]),
       ),
     });
@@ -227,12 +239,14 @@ export class CorrectiveMaintOpenmaintService {
     options: CorrectiveSearchOptions,
   ): Promise<CorrectiveMaintCardsResponse> {
     const { limit, offset } = options;
+    // La API de integraciones no tiene usuario: siempre oculta lo de prueba.
+    const hidden = await this.testData.siteExclusionConditions('Site');
     const params = new URLSearchParams({
       include_tasklist: 'false',
       start: String(offset),
       limit: String(limit),
       sort: JSON.stringify([{ property: 'Sorting', direction: 'DESC' }]),
-      filter: JSON.stringify(this.buildSearchFilter(options)),
+      filter: JSON.stringify(this.buildSearchFilter(options, hidden)),
     });
 
     this.logger.log('Consultando correctivos para la API de integraciones');
@@ -249,8 +263,12 @@ export class CorrectiveMaintOpenmaintService {
    */
   async count(
     sessionId: string,
-    { statusIds, assigned }: CountOptions = {},
+    { statusIds, assigned, includeTestData }: CountOptions = {},
   ): Promise<number> {
+    const hidden = await this.testData.siteExclusionConditions(
+      'Site',
+      includeTestData,
+    );
     const params = new URLSearchParams({
       include_tasklist: 'false',
       onlyGridAttrs: 'true',
@@ -260,6 +278,7 @@ export class CorrectiveMaintOpenmaintService {
         this.buildFilter([
           this.statusCondition(statusIds),
           this.assignedCondition(assigned),
+          ...hidden,
         ]),
       ),
     });
@@ -447,7 +466,10 @@ export class CorrectiveMaintOpenmaintService {
     return equalsCondition(attribute, value);
   }
 
-  private buildSearchFilter(options: CorrectiveSearchOptions) {
+  private buildSearchFilter(
+    options: CorrectiveSearchOptions,
+    hidden: FilterCondition[] = [],
+  ) {
     const optional = (attribute: string, value?: number) =>
       value === undefined ? null : this.equals(attribute, value);
 
@@ -460,6 +482,7 @@ export class CorrectiveMaintOpenmaintService {
       optional('Assignee', options.employeeId),
       optional('Team', options.teamId),
       optional('Site', options.buildingId),
+      ...hidden,
       optional('Unit', options.unitId),
       optional('Priority', options.priorityId),
       optional('Category', options.categoryId),
