@@ -32,6 +32,8 @@ export const MaintenanceSupervisorDashboardPage = () => {
     error,
     status,
     changeStatus,
+    showCompleted,
+    changeShowCompleted,
     from,
     to,
     applyDateRange,
@@ -108,6 +110,8 @@ export const MaintenanceSupervisorDashboardPage = () => {
               kind={kind}
               status={status}
               onStatusChange={changeStatus}
+              showCompleted={showCompleted}
+              onShowCompletedChange={changeShowCompleted}
               from={from}
               to={to}
               onDateRangeApply={applyDateRange}

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   getApiErrorMessage,
   listMaintenances,
@@ -7,6 +7,7 @@ import type {
   MaintenanceKind,
   SupervisedMaintenance,
 } from "@/modules/supervisor-mantenimiento/types/SupervisedMaintenance";
+import { shouldHideClosed } from "@/modules/supervisor-mantenimiento/utils/hideClosed";
 import { endOfDayIso, startOfDayIso } from "@/shared/utils/dateTimeInput";
 
 export const ITEMS_PER_PAGE = 10;
@@ -28,19 +29,26 @@ export const useSupervisedMaintenances = (kind: MaintenanceKind) => {
   const [error, setError] = useState<string | null>(null);
 
   const [status, setStatus] = useState<string>("ALL");
+  // Aprobados y cancelados quedan ocultos mientras no se pida lo contrario.
+  const [showCompleted, setShowCompleted] = useState(false);
   const [page, setPage] = useState(1);
   // Rango de inicio previsto, en `YYYY-MM-DD`. Solo lo usa el preventivo: el
   // correctivo nace de una incidencia y no se programa.
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
 
+  // Cambiar de filtro o de tipo deja peticiones en vuelo: solo vale la última.
+  const lastRequest = useRef(0);
+
   const load = useCallback(async () => {
+    const request = (lastRequest.current += 1);
     try {
       setLoading(true);
       setError(null);
 
       const response = await listMaintenances(kind, {
         status: status === "ALL" ? undefined : status,
+        hideClosed: shouldHideClosed(status, showCompleted),
         limit: ITEMS_PER_PAGE,
         offset: (page - 1) * ITEMS_PER_PAGE,
         ...(kind === "preventive"
@@ -48,11 +56,13 @@ export const useSupervisedMaintenances = (kind: MaintenanceKind) => {
           : {}),
       });
 
+      if (request !== lastRequest.current) return;
       setItems(response.data);
       setTotal(response.meta.total);
       setPendingReview(response.meta.pendingReview);
       setUnassigned(response.meta.unassigned);
     } catch (err) {
+      if (request !== lastRequest.current) return;
       setItems([]);
       setTotal(0);
       setUnassigned(null);
@@ -60,9 +70,9 @@ export const useSupervisedMaintenances = (kind: MaintenanceKind) => {
         getApiErrorMessage(err, "No se pudieron cargar los mantenimientos"),
       );
     } finally {
-      setLoading(false);
+      if (request === lastRequest.current) setLoading(false);
     }
-  }, [kind, status, page, from, to]);
+  }, [kind, status, showCompleted, page, from, to]);
 
   useEffect(() => {
     void load();
@@ -71,6 +81,11 @@ export const useSupervisedMaintenances = (kind: MaintenanceKind) => {
   /** Cambiar de tipo o de filtro invalida la página actual. */
   const changeStatus = useCallback((next: string) => {
     setStatus(next);
+    setPage(1);
+  }, []);
+
+  const changeShowCompleted = useCallback((next: boolean) => {
+    setShowCompleted(next);
     setPage(1);
   }, []);
 
@@ -86,6 +101,7 @@ export const useSupervisedMaintenances = (kind: MaintenanceKind) => {
 
   const clearFilters = useCallback(() => {
     setStatus("ALL");
+    setShowCompleted(false);
     setFrom("");
     setTo("");
     setPage(1);
@@ -102,6 +118,8 @@ export const useSupervisedMaintenances = (kind: MaintenanceKind) => {
     error,
     status,
     changeStatus,
+    showCompleted,
+    changeShowCompleted,
     from,
     to,
     applyDateRange,

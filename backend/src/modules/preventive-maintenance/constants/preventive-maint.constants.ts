@@ -60,6 +60,13 @@ export const PM_ACTIVE_STATUS_IDS: PmStatusId[] = [
   PM_STATUS_IDS.SUSPENSION,
 ];
 
+/** Estados aún abiertos: todos salvo Completed y Canceled. */
+export const PM_OPEN_STATUS_IDS: PmStatusId[] = Object.values(
+  PM_STATUS_IDS,
+).filter(
+  (id) => id !== PM_STATUS_IDS.COMPLETED && id !== PM_STATUS_IDS.CANCELED,
+);
+
 /**
  * IDs del lookup `Process - Action`. Con el código en vez del ID, OpenMAINT
  * guarda `Action: null` y aplica la transición por defecto del paso.

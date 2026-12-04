@@ -18,6 +18,7 @@ import { MaintenanceCard } from "@/shared/components/MaintenanceCard";
 import { useListPagination } from "@/modules/incidentes/hooks/useListPagination";
 import { useMyPreventiveMaintenances } from "@/modules/incidentes/hooks/useMyPreventiveMaintenances";
 import { getMyIncidents } from "@/modules/incidentes/services/incidentsService";
+import { filterMyIncidents } from "@/modules/incidentes/utils/filterMyIncidents";
 import { sortTasksForOperator } from "@/modules/incidentes/utils/sortCleaningTasks";
 import {
   filterOperatorTasks,
@@ -70,11 +71,15 @@ export const DashboardPage = () => {
   const [incidents, setIncidents] = useState<Incident[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // Los filtros no desaparecen al recargar ni si no queda nada abierto.
+  const [incidentsLoaded, setIncidentsLoaded] = useState(false);
 
   // Filtros de mantenimiento correctivo
   const [priorityFilter, setPriorityFilter] = useState<string>("ALL");
   const [statusFilter, setStatusFilter] =
     useState<MaintenanceStatusFilter>("ALL");
+  // Aprobados y cancelados quedan ocultos salvo que el técnico lo pida.
+  const [showCompleted, setShowCompleted] = useState(false);
 
   // ── Estado: mantenimientos preventivos ─────────────────────────────────────
   // Se cargan solo al abrir el sub-tab, no al montar el dashboard.
@@ -106,22 +111,31 @@ export const DashboardPage = () => {
   const viewDay = cleaningDay ?? today;
 
   // ── Carga de datos ─────────────────────────────────────────────────────────
+  // Apagado el toggle, el backend ya excluye lo cerrado; así el tope de 50 no
+  // se llena con completados. `cancelled` descarta respuestas de un toggle viejo.
   useEffect(() => {
+    let cancelled = false;
+
     const load = async () => {
       try {
         setLoading(true);
         setError(null);
-        const data = await getMyIncidents();
+        const data = await getMyIncidents(!showCompleted);
+        if (cancelled) return;
         setIncidents(data);
+        setIncidentsLoaded(true);
       } catch {
-        setError("No se pudieron cargar los incidentes");
+        if (!cancelled) setError("No se pudieron cargar los incidentes");
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     };
 
     void load();
-  }, []);
+    return () => {
+      cancelled = true;
+    };
+  }, [showCompleted]);
 
   useEffect(() => {
     // Los proveedores no manejan limpiezas; evitar la llamada.
@@ -206,14 +220,10 @@ export const DashboardPage = () => {
   ]);
 
   // ── Filtrado ───────────────────────────────────────────────────────────────
-  const filteredIncidents = incidents.filter((incident) => {
-    const matchPriority =
-      priorityFilter === "ALL" || incident.priority === priorityFilter;
-    const matchStatus =
-      statusFilter === "ALL" ||
-      (statusFilter === "Execution" && incident.statusCode === "Execution") ||
-      (statusFilter === "Otros" && incident.statusCode !== "Execution");
-    return matchPriority && matchStatus;
+  const filteredIncidents = filterMyIncidents(incidents, {
+    priority: priorityFilter,
+    status: statusFilter,
+    showCompleted,
   });
 
   const filteredPreventives = preventives.filter(
@@ -237,7 +247,7 @@ export const DashboardPage = () => {
   const maintenancePagination = useListPagination(
     filteredIncidents,
     ITEMS_PER_PAGE,
-    `${priorityFilter}|${statusFilter}`,
+    `${priorityFilter}|${statusFilter}|${showCompleted}`,
   );
 
   const preventivePagination = useListPagination(
@@ -330,15 +340,18 @@ export const DashboardPage = () => {
                 {/* ── Correctivo ─────────────────────────────────────────── */}
                 {maintenanceKind === "corrective" ? (
                   <>
-                    {!loading && !error && incidents.length > 0 ? (
+                    {incidentsLoaded && !error ? (
                       <MaintenanceFilters
                         priorityFilter={priorityFilter}
                         statusFilter={statusFilter}
+                        showCompleted={showCompleted}
+                        onShowCompletedChange={setShowCompleted}
                         onPriorityChange={setPriorityFilter}
                         onStatusChange={setStatusFilter}
                         onClear={() => {
                           setPriorityFilter("ALL");
                           setStatusFilter("ALL");
+                          setShowCompleted(false);
                         }}
                       />
                     ) : null}

@@ -7,6 +7,7 @@ import {
   Param,
   ParseIntPipe,
   Post,
+  Query,
   UploadedFile,
   UploadedFiles,
   UseInterceptors,
@@ -25,6 +26,7 @@ import {
 import { CompleteIncidentDto } from './dto/complete-incident.dto';
 import { IncidentsService } from './incidents.service';
 import { CreateIncidentDto } from './dto/create-incident.dto';
+import { MyIncidentsQueryDto } from './dto/my-incidents-query.dto';
 
 type UploadedImage = {
   buffer: Buffer;
@@ -60,6 +62,7 @@ export class IncidentsController {
   async getMyIncidents(
     @Headers('authorization') sessionId: string,
     @Headers('x-employee-id') employeeIdHeader: string,
+    @Query() query: MyIncidentsQueryDto,
   ) {
     const employeeId = Number(employeeIdHeader);
 
@@ -71,7 +74,11 @@ export class IncidentsController {
       throw new BadRequestException('x-employee-id header is required');
     }
 
-    return this.incidentsService.getMyIncidents(employeeId, sessionId);
+    return this.incidentsService.getMyIncidents(
+      employeeId,
+      sessionId,
+      query.hideClosed,
+    );
   }
 
   @Get('categories')

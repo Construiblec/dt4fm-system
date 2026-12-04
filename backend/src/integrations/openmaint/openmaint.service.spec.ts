@@ -39,6 +39,56 @@ describe('OpenmaintService', () => {
     );
   });
 
+  describe('getIncidentsByAssignee', () => {
+    const filterOf = () => {
+      const path = client.get.mock.calls[0][0];
+      const raw = new URL(path, 'http://x').searchParams.get('filter') ?? '';
+      return JSON.parse(raw) as unknown;
+    };
+
+    it('sin statusIds filtra solo por cesionario', async () => {
+      client.get.mockResolvedValue({ data: [] });
+      await service.getIncidentsByAssignee('s', 7);
+      expect(filterOf()).toEqual({
+        attribute: {
+          simple: { attribute: 'Assignee', operator: 'equal', value: [7] },
+        },
+      });
+    });
+
+    it('con statusIds compone Assignee y un or de estados', async () => {
+      client.get.mockResolvedValue({ data: [] });
+      await service.getIncidentsByAssignee('s', 7, [1, 2]);
+      expect(filterOf()).toEqual({
+        attribute: {
+          and: [
+            {
+              simple: { attribute: 'Assignee', operator: 'equal', value: [7] },
+            },
+            {
+              or: [
+                {
+                  simple: {
+                    attribute: 'ProcessStatus',
+                    operator: 'equal',
+                    value: ['1'],
+                  },
+                },
+                {
+                  simple: {
+                    attribute: 'ProcessStatus',
+                    operator: 'equal',
+                    value: ['2'],
+                  },
+                },
+              ],
+            },
+          ],
+        },
+      });
+    });
+  });
+
   it('should return null when employee lookup fails', async () => {
     client.get.mockRejectedValue(new Error('OpenMAINT error'));
 

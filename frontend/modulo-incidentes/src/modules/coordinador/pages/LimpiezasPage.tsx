@@ -82,6 +82,11 @@ const STATUS_OPTIONS: FilterOption<StatusKey>[] = STATUS_ORDER.map((key) => ({
   dotClass: STATUS_LEVELS[STATUS[key].level].bar,
 }));
 
+// Por defecto se ocultan las cerradas (aprobadas y canceladas); `review` sigue visible.
+const DEFAULT_STATUSES: StatusKey[] = STATUS_ORDER.filter(
+  (key) => key !== "done" && key !== "cancelled",
+);
+
 const PAGE_SIZE = 20;
 
 // ─── Tabla ──────────────────────────────────────────────────────────────────
@@ -97,7 +102,7 @@ const TableView = ({
 }) => {
   const { open } = useOpenTask();
   const [q, setQ] = useState("");
-  const [statuses, setStatuses] = useState<StatusKey[]>(STATUS_ORDER);
+  const [statuses, setStatuses] = useState<StatusKey[]>(DEFAULT_STATUSES);
   // Un día concreto (hoy al abrir) o `null` para todas las fechas.
   const [day, setDay] = useState<string | null>(today);
   // Sin columna "Creada", pero el orden inicial sigue siendo "recién creadas primero".
@@ -199,11 +204,18 @@ const TableView = ({
             icon={Search}
             title="Ninguna limpieza coincide con los filtros."
             action={
-              day !== null ? (
-                <Button onClick={() => changeDay(null)}>
-                  Ver todas las fechas
-                </Button>
-              ) : null
+              <div className="flex flex-wrap justify-center gap-2">
+                {day !== null ? (
+                  <Button onClick={() => changeDay(null)}>
+                    Ver todas las fechas
+                  </Button>
+                ) : null}
+                {statuses.length !== STATUS_ORDER.length ? (
+                  <Button onClick={() => changeStatuses(STATUS_ORDER)}>
+                    Mostrar todos los estados
+                  </Button>
+                ) : null}
+              </div>
             }
           />
         ) : (
