@@ -150,6 +150,7 @@ describe('CleaningReadService — datos de prueba', () => {
       {} as never,
       {} as never,
       session as never,
+      { get: jest.fn() } as never,
       visibility(false) as never,
     );
 

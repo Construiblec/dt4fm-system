@@ -47,6 +47,7 @@ import { TestDataVisibilityService } from '../../integrations/openmaint/test-dat
 import { CleaningTasksSessionService } from './cleaning-tasks.session.service';
 import { PHASE_IDS, PHASE_NAMES } from './constants/phase.constants';
 import { SUPERVISION_TEMPLATE_CODE } from './constants/supervision.constants';
+import { parseUtcCutoff } from './utils/team-log-marks.util';
 
 /** Plazo de una operación; en un lote, pasado este tiempo no empieza cambios nuevos. */
 const OPERATION_TIMEOUT_MS = 45_000;
@@ -152,7 +153,10 @@ const phaseOf = (card: CleaningTaskCard): string => {
 const toId = (value: unknown): number | null =>
   value === null || value === undefined || value === '' ? null : Number(value);
 
-const toState = (card: CleaningTaskCard): PlanState => {
+const toState = (
+  card: CleaningTaskCard,
+  utcCutoff?: Date | null,
+): PlanState => {
   const phase = phaseOf(card);
   return {
     id: Number(card._id),
@@ -163,10 +167,10 @@ const toState = (card: CleaningTaskCard): PlanState => {
     plannedStartTime: card.PlannedStartTime ?? null,
     plannedEndTime: card.PlannedEndTime ?? null,
     actualStartTime: card.ActualStartTime ?? null,
-    sessionStartedAt: resolveSessionStartedAt({
-      ...card,
-      _phase_description: phase,
-    }),
+    sessionStartedAt: resolveSessionStartedAt(
+      { ...card, _phase_description: phase },
+      utcCutoff,
+    ),
     checkoutDate: card.CheckoutDate?.slice(0, 10) ?? null,
     unitId: toId(card.Unit),
   };
@@ -267,8 +271,9 @@ const assertFields = (fields: CleaningPlanFields): void => {
 const buildPlan = (
   card: CleaningTaskCard,
   fields: CleaningPlanFields,
+  utcCutoff?: Date | null,
 ): Plan => {
-  const before = toState(card);
+  const before = toState(card, utcCutoff);
   const after = { ...before };
   const body: Record<string, unknown> = {};
   const changed: string[] = [];
@@ -360,6 +365,7 @@ const reflects = (
 @Injectable()
 export class CleaningPlanningService implements CleaningPlanningContract {
   private readonly logger = new Logger(CleaningPlanningService.name);
+  private cutoffWarned = false;
   /** Última escritura en cola de cada limpieza. */
   private readonly locks = new Map<number, Promise<void>>();
 
@@ -372,6 +378,18 @@ export class CleaningPlanningService implements CleaningPlanningContract {
     private readonly notices: CleaningNoticesService,
     private readonly testData: TestDataVisibilityService,
   ) {}
+
+  private logUtcCutoff(): Date | null {
+    const raw = this.config.get<string>('CLEANING_LOG_TZ_CUTOFF');
+    const cutoff = parseUtcCutoff(raw);
+    if (raw && !cutoff && !this.cutoffWarned) {
+      this.cutoffWarned = true;
+      this.logger.warn(
+        'CLEANING_LOG_TZ_CUTOFF no es una fecha ISO válida: se ignora',
+      );
+    }
+    return cutoff;
+  }
 
   /** Alta de una limpieza sin reserva. Un fallo tras el POST no se reintenta: puede haberse creado. */
   async create(
@@ -458,7 +476,10 @@ export class CleaningPlanningService implements CleaningPlanningContract {
 
     return this.run(`cancel ${id}`, WRITE_TIMEOUT_MESSAGE, async (context) => {
       const { state, applied } = await this.exclusive(id, async () => {
-        const before = toState(await this.requireTask(id, context));
+        const before = toState(
+          await this.requireTask(id, context),
+          this.logUtcCutoff(),
+        );
         if (before.phase === CANCELLED) {
           return { state: before, applied: false };
         }
@@ -652,7 +673,7 @@ export class CleaningPlanningService implements CleaningPlanningContract {
     fields: CleaningPlanFields,
     context: PlanContext,
   ): Promise<Plan> {
-    const plan = buildPlan(card, fields);
+    const plan = buildPlan(card, fields, this.logUtcCutoff());
     const { Employee, CleaningChecklist, Unit } = plan.body as {
       Employee?: number | null;
       CleaningChecklist?: number | null;
@@ -874,7 +895,7 @@ export class CleaningPlanningService implements CleaningPlanningContract {
     );
     const byId = new Map<number, PlanState>();
     for (const card of [...assigned, ...inExecution]) {
-      const state = toState(card);
+      const state = toState(card, this.logUtcCutoff());
       byId.set(state.id, state);
     }
     return [...byId.values()];

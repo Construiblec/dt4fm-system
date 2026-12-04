@@ -110,7 +110,10 @@ export const createIncident = async ({
   return data;
 };
 
-export const getMyIncidents = async (): Promise<Incident[]> => {
+/** Con `hideClosed` el backend excluye aprobados y cancelados antes de recortar. */
+export const getMyIncidents = async (
+  hideClosed = false,
+): Promise<Incident[]> => {
   const sessionId = localStorage.getItem("sessionId");
   const employeeId = localStorage.getItem("employeeId");
 
@@ -118,6 +121,7 @@ export const getMyIncidents = async (): Promise<Incident[]> => {
     const { data } = await incidentsApi.get<GetMyIncidentsResponse>(
       "/incidents/my",
       {
+        params: hideClosed ? { hideClosed: true } : undefined,
         headers: {
           Authorization: sessionId ?? "",
           "x-employee-id": employeeId ?? "",

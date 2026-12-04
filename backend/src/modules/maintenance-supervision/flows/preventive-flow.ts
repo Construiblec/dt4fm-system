@@ -122,7 +122,7 @@ export class PreventiveFlow implements MaintenanceWriteFlow<PreventiveMaintCard>
   prepare(
     card: PreventiveMaintCard,
     fields: MaintenancePlanFields,
-    { employees, teamIds, currentIsSupplier }: PrepareContext,
+    { employees, currentIsSupplier }: PrepareContext,
   ): FlowOutcome {
     const status = statusOf(card);
     const closed = status === 'Completed' || status === 'Canceled';
@@ -168,7 +168,6 @@ export class PreventiveFlow implements MaintenanceWriteFlow<PreventiveMaintCard>
           employees,
           card.Assignee,
           employeeId,
-          teamIds,
           currentIsSupplier,
         );
       } catch (error) {

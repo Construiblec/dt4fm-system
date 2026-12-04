@@ -26,6 +26,7 @@ import {
 } from '../../integrations/openmaint/maint-category-catalog.service';
 import {
   PM_ACTIONS,
+  PM_OPEN_STATUS_IDS,
   PM_STATUS_CODE_TO_NAME,
   PM_STATUS_IDS,
   PM_STATUS_NAME_TO_ID,
@@ -38,6 +39,7 @@ import {
 import {
   CM_ACTIONS,
   CM_ASSIGNEE_WRITABLE_STATUS,
+  CM_OPEN_STATUS_IDS,
   CM_PENDING_REVIEW_STATUS,
   CM_PLANNED_START_WRITABLE_STATUS,
   CM_PRIORITY_CODES,
@@ -50,7 +52,8 @@ import {
 } from './constants/corrective-maint.constants';
 import { EquipmentOpenmaintService } from '../corrective-maintenance/equipment.openmaint.service';
 import { PushDispatchService } from '../push-notifications/push-dispatch.service';
-import { SUPPLIER_EMPLOYEE_TYPE } from './constants/supervision-roles.constants';
+import { isExternalEmployeeType } from './constants/supervision-roles.constants';
+import { assertKnownTeam } from './maintenance-rules';
 import {
   CorrectiveMaintCard,
   CorrectiveMaintOpenmaintService,
@@ -167,7 +170,9 @@ export class MaintenanceSupervisionService {
     const offset = query.offset ?? 0;
     const statusIds = query.status
       ? [this.resolveCorrectiveStatus(query.status)]
-      : undefined;
+      : query.hideClosed
+        ? CM_OPEN_STATUS_IDS
+        : undefined;
     const includeTestData = await this.testData.canSeeTestData(sessionId);
 
     const response = await this.call(
@@ -212,7 +217,9 @@ export class MaintenanceSupervisionService {
     const offset = query.offset ?? 0;
     const statusIds = query.status
       ? [this.resolvePreventiveStatus(query.status)]
-      : undefined;
+      : query.hideClosed
+        ? PM_OPEN_STATUS_IDS
+        : undefined;
 
     if (query.from && query.to && new Date(query.from) > new Date(query.to)) {
       throw new BadRequestException(
@@ -358,9 +365,9 @@ export class MaintenanceSupervisionService {
   }
 
   /**
-   * Candidatos a cesionario. Sin `teamId` devuelve todos, que es lo que
-   * necesita el selector de equipo del modal de asignación (los equipos se
-   * derivan de aquí porque el rol no tiene permiso de lectura sobre `Team`).
+   * Candidatos a cesionario: personal de la empresa, sin proveedores ni
+   * clientes. Sin `teamId` devuelve todos; los equipos se derivan de aquí
+   * porque el rol no tiene permiso de lectura sobre `Team`.
    */
   async listAssignees(
     sessionId: string,
@@ -370,6 +377,17 @@ export class MaintenanceSupervisionService {
     data: Assignee[];
     meta: { total: number };
   }> {
+    const all = await this.fetchEmployees(sessionId, teamId);
+    const data = all.filter((employee) => !employee.isSupplier);
+
+    return { success: true, data, meta: { total: data.length } };
+  }
+
+  /** Todas las fichas, con proveedores y clientes marcados como `isSupplier`. */
+  private async fetchEmployees(
+    sessionId: string,
+    teamId?: number,
+  ): Promise<Assignee[]> {
     const response = await this.call(
       () => this.openmaint.getEmployees(sessionId, teamId),
       'Error al consultar empleados en OpenMAINT',
@@ -382,7 +400,7 @@ export class MaintenanceSupervisionService {
       (employee) => ({ employeeId: employee._id, teamId: employee.Team }),
     );
 
-    const data = visible.map((employee) => ({
+    return visible.map((employee) => ({
       id: employee._id,
       name: employee.Description ?? String(employee._id),
       team:
@@ -392,10 +410,8 @@ export class MaintenanceSupervisionService {
               name: employee._Team_description ?? String(employee.Team),
             }
           : null,
-      isSupplier: employee._type === SUPPLIER_EMPLOYEE_TYPE,
+      isSupplier: isExternalEmployeeType(employee._type),
     }));
-
-    return { success: true, data, meta: { total: data.length } };
   }
 
   /** Equipos del edificio del correctivo, para elegir el intervenido al asignar. */
@@ -453,6 +469,13 @@ export class MaintenanceSupervisionService {
       'El correctivo no está en el paso de asignación',
     );
 
+    const { assignee: nextAssignee, employees } = await this.findAssignable(
+      sessionId,
+      dto.assigneeId,
+    );
+    assertKnownTeam(dto.teamId, employees);
+    this.assertNotSupplierAssigned(employees, card.Assignee);
+
     if (!dto.plannedStart && !card.ExpExecStartDate) {
       throw new BadRequestException(
         'Hay que fijar el inicio previsto antes de asignar el correctivo: ' +
@@ -499,9 +522,8 @@ export class MaintenanceSupervisionService {
       fields.Priority = CM_PRIORITY_CODE_TO_ID[dto.priority];
     }
 
-    if (dto.teamId !== undefined) {
-      fields.Team = dto.teamId;
-    }
+    const team = this.teamToWrite(dto.teamId, card.Team, nextAssignee);
+    if (team !== undefined) fields.Team = team;
 
     if (dto.plannedStart) {
       fields.ExpExecStartDate = dto.plannedStart;
@@ -681,6 +703,8 @@ export class MaintenanceSupervisionService {
       'El preventivo no está en planificación',
     );
 
+    await this.findAssignable(sessionId, dto.assigneeId);
+
     if (dto.teamId !== undefined) {
       this.logger.warn(
         `Se ignora teamId=${dto.teamId} en el preventivo ${id}: Team no es ` +
@@ -809,13 +833,11 @@ export class MaintenanceSupervisionService {
     teamId?: number,
     notes?: string,
   ) {
-    const nextAssignee = await this.findAssignee(sessionId, assigneeId);
-
-    if (nextAssignee.isSupplier) {
-      throw new ConflictException(
-        'No se puede asignar a un proveedor por esta vía: pertenece a un solo equipo',
-      );
-    }
+    const { assignee: nextAssignee, employees } = await this.findAssignable(
+      sessionId,
+      assigneeId,
+    );
+    assertKnownTeam(teamId, employees);
 
     if (kind === 'corrective') {
       const card = await this.fetchCorrectiveWithTask(sessionId, id);
@@ -837,18 +859,11 @@ export class MaintenanceSupervisionService {
         );
       }
 
-      const nuevoEquipo =
-        teamId !== undefined && puedeCambiarEquipo ? teamId : undefined;
+      const nuevoEquipo = puedeCambiarEquipo
+        ? this.teamToWrite(teamId, card.Team, nextAssignee)
+        : undefined;
 
-      // El cesionario se valida contra el equipo **de destino**: si se está
-      // cambiando el equipo, exigir que pertenezca al anterior haría imposible
-      // el cambio, que es justo lo que CM02 y CM07 sí permiten.
-      await this.assertReassignable(
-        sessionId,
-        card.Assignee,
-        nuevoEquipo ?? card.Team,
-        nextAssignee,
-      );
+      this.assertNotSupplierAssigned(employees, card.Assignee);
 
       const fields: Record<string, unknown> = { Assignee: assigneeId };
 
@@ -918,12 +933,7 @@ export class MaintenanceSupervisionService {
       );
     }
 
-    await this.assertReassignable(
-      sessionId,
-      card.Assignee,
-      card.Team,
-      nextAssignee,
-    );
+    this.assertNotSupplierAssigned(employees, card.Assignee);
 
     const activityId = this.requireActivityId(card._tasklist, id);
 
@@ -1280,43 +1290,48 @@ export class MaintenanceSupervisionService {
     }
   }
 
-  private async findAssignee(
+  /** Empleado asignable (existe, no es proveedor ni cliente) y la lista de fichas leída. */
+  private async findAssignable(
     sessionId: string,
     assigneeId: number,
-  ): Promise<Assignee> {
-    const { data } = await this.listAssignees(sessionId);
-    const found = data.find((employee) => employee.id === assigneeId);
+  ): Promise<{ assignee: Assignee; employees: Assignee[] }> {
+    const employees = await this.fetchEmployees(sessionId);
+    const assignee = employees.find((employee) => employee.id === assigneeId);
 
-    if (!found) {
+    if (!assignee) {
       throw new NotFoundException('El empleado indicado no existe');
     }
-
-    return found;
-  }
-
-  /** El equipo no se cambia: el nuevo cesionario debe ser del mismo. */
-  private async assertReassignable(
-    sessionId: string,
-    currentAssigneeId: number | null | undefined,
-    teamId: number | null | undefined,
-    next: Assignee,
-  ): Promise<void> {
-    if (currentAssigneeId != null) {
-      const { data } = await this.listAssignees(sessionId);
-      const current = data.find((e) => e.id === currentAssigneeId);
-
-      if (current?.isSupplier) {
-        throw new ConflictException(
-          'El mantenimiento lo atiende un proveedor y no se puede reasignar',
-        );
-      }
-    }
-
-    if (teamId != null && next.team?.id !== teamId) {
+    if (assignee.isSupplier) {
       throw new ConflictException(
-        'El nuevo cesionario debe pertenecer al mismo equipo de trabajo',
+        'No se puede asignar a un proveedor por esta vía: pertenece a un solo equipo',
       );
     }
+
+    return { assignee, employees };
+  }
+
+  /** Una orden atendida por un proveedor no se reasigna. */
+  private assertNotSupplierAssigned(
+    employees: Assignee[],
+    currentAssigneeId: number | null | undefined,
+  ): void {
+    if (currentAssigneeId == null) return;
+
+    if (employees.find((e) => e.id === currentAssigneeId)?.isSupplier) {
+      throw new ConflictException(
+        'El mantenimiento lo atiende un proveedor y no se puede reasignar',
+      );
+    }
+  }
+
+  /** `teamId` explícito gana; si no, el del empleado solo cuando la orden no tiene equipo. */
+  private teamToWrite(
+    teamId: number | undefined,
+    cardTeam: number | null | undefined,
+    next: Assignee,
+  ): number | undefined {
+    if (teamId !== undefined) return teamId;
+    return cardTeam == null ? next.team?.id : undefined;
   }
 
   private assertStatusIn(

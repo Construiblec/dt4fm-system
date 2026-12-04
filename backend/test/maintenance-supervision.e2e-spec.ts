@@ -30,6 +30,20 @@ describe('MaintenanceSupervisionController (e2e)', () => {
     await app?.close();
   });
 
+  beforeEach(() => {
+    mocks.openmaint.getEmployees.mockResolvedValue({
+      data: [
+        {
+          _id: 1456396,
+          _type: 'InternalEmployee',
+          Description: 'Técnico',
+          Team: 1456427,
+          _Team_description: 'Mantenimiento',
+        },
+      ],
+    });
+  });
+
   afterEach(() => resetMockCalls());
 
   describe('Autorización transversal', () => {

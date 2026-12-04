@@ -1,9 +1,9 @@
 import { extractCleaningEvents } from './cleaning-events.util';
-import { parseLogMarks } from './team-log-marks.util';
+import { formatLogTimestamp, parseLogMarks } from './team-log-marks.util';
 
-// Las horas de la bitácora son de la zona del servidor.
+// Las horas de la bitácora son de Guayaquil (UTC-5).
 const local = (h: number, m: number, d = 19) =>
-  new Date(2026, 7, d, h, m).toISOString();
+  new Date(Date.UTC(2026, 7, d, h + 5, m)).toISOString();
 
 describe('parseLogMarks', () => {
   it('lee pausa con motivo, reanudación y reinicio con minutos, en orden', () => {
@@ -107,12 +107,72 @@ describe('parseLogMarks', () => {
   });
 });
 
-// Marca legible de la hora local del servidor para un instante UTC de ese día.
-const stamp = (h: number, m: number) => {
-  const d = new Date(Date.UTC(2026, 7, 19, h, m));
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} | ${pad(d.getHours())}:${pad(d.getMinutes())}`;
-};
+// Marca legible en hora de Guayaquil para un instante UTC de ese día.
+const stamp = (h: number, m: number) =>
+  formatLogTimestamp(new Date(Date.UTC(2026, 7, 19, h, m)).toISOString());
+
+describe('parseLogMarks con corte UTC', () => {
+  const note = '[Reanudado: 2026-08-19 | 10:20]';
+  const at = (cutoff?: string) =>
+    parseLogMarks(
+      note,
+      cutoff ? new Date(cutoff) : undefined,
+    )[0].at.toISOString();
+
+  it('sin corte lee todo como Guayaquil', () => {
+    expect(at()).toBe('2026-08-19T15:20:00.000Z');
+  });
+
+  it('marca anterior al corte se lee como UTC', () => {
+    expect(at('2026-08-20T00:00:00Z')).toBe('2026-08-19T10:20:00.000Z');
+  });
+
+  it('marca posterior al corte se lee como Guayaquil', () => {
+    expect(at('2026-08-19T10:00:00Z')).toBe('2026-08-19T15:20:00.000Z');
+  });
+
+  it('con el corte en deploy-5h: marca nueva se lee bien y la vieja como UTC', () => {
+    const deploy = Date.parse('2026-08-19T20:00:00Z');
+    const cutoff = new Date(deploy - 5 * 3600_000);
+    const written = (offsetH: number) =>
+      new Date(deploy + offsetH * 3600_000).toISOString();
+    // Nueva: escrita en hora de Guayaquil en D+1h.
+    const [fresh] = parseLogMarks(
+      `[Reanudado: ${formatLogTimestamp(written(1))}]`,
+      cutoff,
+    );
+    expect(fresh.at.toISOString()).toBe(written(1));
+    // Vieja: escrita en UTC en D-6h.
+    const utcStamp = written(-6).slice(0, 16).replace('T', ' | ');
+    const [old] = parseLogMarks(`[Reanudado: ${utcStamp}]`, cutoff);
+    expect(old.at.toISOString()).toBe(written(-6));
+  });
+
+  it('cruce de medianoche en Guayaquil', () => {
+    const [m] = parseLogMarks('[Pausado: 2026-08-19 | 23:50]: x');
+    expect(m.at.toISOString()).toBe('2026-08-20T04:50:00.000Z');
+  });
+});
+
+describe('formatLogTimestamp', () => {
+  it('formatea en hora de Guayaquil sin depender de la zona del proceso', () => {
+    expect(formatLogTimestamp('2026-08-19T15:20:00Z')).toBe(
+      '2026-08-19 | 10:20',
+    );
+    expect(formatLogTimestamp('2026-08-20T03:05:00Z')).toBe(
+      '2026-08-19 | 22:05',
+    );
+    expect(formatLogTimestamp('2026-08-19T05:00:00Z')).toBe(
+      '2026-08-19 | 00:00',
+    );
+  });
+
+  it('la marca escrita se lee de vuelta al mismo instante', () => {
+    const iso = '2026-08-19T15:20:00.000Z';
+    const [mark] = parseLogMarks(`[Pausado: ${formatLogTimestamp(iso)}]: x`);
+    expect(mark.at.toISOString()).toBe(iso);
+  });
+});
 
 describe('extractCleaningEvents', () => {
   const START = '2026-08-19T14:00:07.000Z';

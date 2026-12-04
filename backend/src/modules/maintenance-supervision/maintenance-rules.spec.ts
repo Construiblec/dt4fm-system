@@ -30,7 +30,6 @@ const EMPLOYEES = [
   employee(4, 999),
   employee(5, null),
 ];
-const TEAMS = [501, 502];
 
 describe('maintenance-rules', () => {
   describe('estados en que se escribe cada campo', () => {
@@ -66,17 +65,17 @@ describe('maintenance-rules', () => {
 
   describe('assertReassignable', () => {
     const run = (current: number | null, next: number) =>
-      assertReassignable(EMPLOYEES, current, next, TEAMS);
+      assertReassignable(EMPLOYEES, current, next);
 
-    it('deja asignar a un técnico de un equipo de mantenimiento', () => {
+    it('deja asignar a cualquier empleado, de cualquier equipo o sin equipo', () => {
       expect(() => run(null, 1)).not.toThrow();
       expect(() => run(1, 2)).not.toThrow();
+      expect(() => run(null, 4)).not.toThrow();
+      expect(() => run(null, 5)).not.toThrow();
     });
 
-    it('400 si el destino no existe o es de otro equipo', () => {
+    it('400 si el destino no existe', () => {
       expect(() => run(null, 77)).toThrow(BadRequestException);
-      expect(() => run(null, 4)).toThrow(BadRequestException);
-      expect(() => run(null, 5)).toThrow(BadRequestException);
     });
 
     it('409 si el destino es un proveedor', () => {
@@ -94,17 +93,15 @@ describe('maintenance-rules', () => {
     });
 
     it('un origen fuera de la lista: proveedor 409, no proveedor pasa', () => {
-      expect(() => assertReassignable(EMPLOYEES, 77, 1, TEAMS, true)).toThrow(
+      expect(() => assertReassignable(EMPLOYEES, 77, 1, true)).toThrow(
         ConflictException,
       );
-      expect(() =>
-        assertReassignable(EMPLOYEES, 77, 1, TEAMS, false),
-      ).not.toThrow();
+      expect(() => assertReassignable(EMPLOYEES, 77, 1, false)).not.toThrow();
     });
 
     it('un proveedor de un equipo fuera de la lista también es 409 como destino', () => {
       const list = [employee(8, 999, true)];
-      expect(() => assertReassignable(list, null, 8, TEAMS)).toThrow(
+      expect(() => assertReassignable(list, null, 8)).toThrow(
         ConflictException,
       );
     });

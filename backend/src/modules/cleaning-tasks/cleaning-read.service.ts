@@ -6,6 +6,7 @@ import {
   NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { ReadLimiter } from '../../common/integrations/read-limiter';
 import {
   isHtml,
@@ -48,6 +49,7 @@ import { TestDataVisibilityService } from '../../integrations/openmaint/test-dat
 import { isFixPhoto } from './constants/supervision.constants';
 import { extractCleaningEvents } from './utils/cleaning-events.util';
 import type { SupervisionPoint } from './utils/supervision-checklist.util';
+import { parseUtcCutoff } from './utils/team-log-marks.util';
 
 const READ_TIMEOUT_MS = 20_000;
 const MAX_CONCURRENCY = 5;
@@ -104,6 +106,7 @@ const phaseName = (phase: unknown): string => {
 @Injectable()
 export class CleaningReadService implements CleaningReadContract {
   private readonly logger = new Logger(CleaningReadService.name);
+  private cutoffWarned = false;
   private readonly active: Record<SlotKind, number> = { read: 0, download: 0 };
 
   constructor(
@@ -112,8 +115,22 @@ export class CleaningReadService implements CleaningReadContract {
     private readonly supervisions: CleaningSupervisionsService,
     private readonly supervisionsGateway: CleaningSupervisionsOpenmaintService,
     private readonly session: CleaningTasksSessionService,
+    private readonly config: ConfigService,
     private readonly testData: TestDataVisibilityService,
   ) {}
+
+  /** Corte de las marcas viejas escritas en UTC; ver `CLEANING_LOG_TZ_CUTOFF`. */
+  private logUtcCutoff(): Date | null {
+    const raw = this.config.get<string>('CLEANING_LOG_TZ_CUTOFF');
+    const cutoff = parseUtcCutoff(raw);
+    if (raw && !cutoff && !this.cutoffWarned) {
+      this.cutoffWarned = true;
+      this.logger.warn(
+        'CLEANING_LOG_TZ_CUTOFF no es una fecha ISO válida: se ignora',
+      );
+    }
+    return cutoff;
+  }
 
   list(
     filters: CleaningReadFilters,
@@ -208,10 +225,12 @@ export class CleaningReadService implements CleaningReadContract {
       );
       if (cards.size > EVENTS_MAX) throw new TooManyEventsException();
 
+      const cutoff = this.logUtcCutoff();
       const found = [...cards.values()].flatMap((card) => {
         const events = extractCleaningEvents(
           card,
           phaseName(card._phase_description || card.phase),
+          cutoff,
         ).filter(({ at }) => {
           const time = Date.parse(at);
           return time >= from && time < to;

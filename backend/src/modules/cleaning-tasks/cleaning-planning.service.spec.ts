@@ -12,6 +12,7 @@ import type { CleaningPlanFields } from './cleaning-planning.types';
 import { CleaningPlanningService } from './cleaning-planning.service';
 import type { CleaningTaskCard } from './cleaning-tasks.openmaint.service';
 import { PHASE_IDS } from './constants/phase.constants';
+import { formatLogTimestamp } from './utils/team-log-marks.util';
 import { createTestDataVisibilityMock } from '../../../test/mocks/gateways.mock';
 
 const NOW = Date.parse('2026-11-25T15:00:00Z');
@@ -978,10 +979,7 @@ describe('CleaningPlanningService', () => {
       });
 
       it('reabierta: cuenta desde su último arranque, no desde el primero', async () => {
-        // La marca se escribe en la hora local del servidor.
-        const local = new Date('2026-11-25T14:40:00Z');
-        const two = (n: number) => String(n).padStart(2, '0');
-        const mark = `${local.getFullYear()}-${two(local.getMonth() + 1)}-${two(local.getDate())} | ${two(local.getHours())}:${two(local.getMinutes())}`;
+        const mark = formatLogTimestamp('2026-11-25T14:40:00Z');
         const reopened = running(21, {
           ActualStartTime: '2026-11-20T14:00:00Z',
           ExecutionTime: 60,

@@ -50,7 +50,7 @@ import {
   MaintenancePlanWarning,
   MaintenanceReadItem,
 } from './maintenance-integration.types';
-import { SUPPLIER_EMPLOYEE_TYPE } from './constants/supervision-roles.constants';
+import { isExternalEmployeeType } from './constants/supervision-roles.constants';
 import { toSeconds } from './maintenance-rules';
 
 /** Plazo de una operación; en un lote, pasado este tiempo no empieza cambios nuevos. */
@@ -777,11 +777,7 @@ export class MaintenancePlanningService implements MaintenancePlanningContract {
       employees: once(() =>
         this.source('los técnicos', deadline, () =>
           this.withSession((sessionId) =>
-            loadMaintenanceEmployees(
-              this.openmaint,
-              sessionId,
-              parseTeamIds(this.config),
-            ),
+            loadMaintenanceEmployees(this.openmaint, sessionId),
           ),
         ),
       ),
@@ -804,7 +800,7 @@ export class MaintenancePlanningService implements MaintenancePlanningContract {
       );
       const type = response?.data?._type;
       if (typeof type !== 'string' || !type) throw new Error('sin tipo');
-      return type === SUPPLIER_EMPLOYEE_TYPE;
+      return isExternalEmployeeType(type);
     } catch (error) {
       if (
         error instanceof PlanDeadlineException ||

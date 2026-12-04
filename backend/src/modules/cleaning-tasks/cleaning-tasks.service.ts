@@ -58,7 +58,11 @@ import {
   UploadedFile,
 } from './utils/photo-upload.util';
 import { validateSupervisionTemplate } from './utils/supervision-checklist.util';
-import { parseLogMarks } from './utils/team-log-marks.util';
+import {
+  formatLogTimestamp,
+  parseLogMarks,
+  parseUtcCutoff,
+} from './utils/team-log-marks.util';
 import {
   extractDraftObservations,
   stripDraftObservations,
@@ -145,16 +149,24 @@ const MAX_TEAM_OBSERVATIONS = 500;
  * La hora legible va sin segundos, así que el cero queda redondeado al minuto:
  * el tiempo contado puede quedar hasta 59 s por encima del real, nunca por debajo.
  */
-export const resolveSessionStartedAt = (task: any): string | null => {
+export const resolveSessionStartedAt = (
+  task: any,
+  utcCutoff?: Date | null,
+): string | null => {
   const phaseDesc = task?._phase_description ?? String(task?.phase ?? '');
   if (phaseDesc !== PHASE_NAMES[PHASE_IDS.IN_EXECUTION]) return null;
 
   const notes = String(task?.TeamObservations ?? '');
   // Gana la última marca de reanudación o reinicio del texto, sin importar su formato.
-  const lastResume = parseLogMarks(notes)
+  const lastResume = parseLogMarks(notes, utcCutoff)
     .filter((mark) => mark.kind !== 'pause')
     .at(-1);
-  if (lastResume) return lastResume.at.toISOString();
+  // Una marca futura sería una hora mal interpretada: no se ancla el cronómetro a ella.
+  if (lastResume) {
+    return new Date(
+      Math.min(lastResume.at.getTime(), Date.now()),
+    ).toISOString();
+  }
 
   const accumulated = Number(task?.ExecutionTime);
   const hasAccumulated = !isNaN(accumulated) && accumulated > 0;
@@ -315,6 +327,7 @@ export const isUnstartedTask = (task: {
 @Injectable()
 export class CleaningTasksService {
   private readonly logger = new Logger(CleaningTasksService.name);
+  private cutoffWarned = false;
   /** Unidades ya leídas, por id (ver `UNIT_CACHE_MS`). */
   private readonly unitCache = new Map<
     number,
@@ -458,7 +471,7 @@ export class CleaningTasksService {
         supervisionObserv: task.SupervisionObserv ?? null,
         teamObservations: stripDraftObservations(task.TeamObservations),
         isPaused: isPausedTask(task),
-        sessionStartedAt: resolveSessionStartedAt(task),
+        sessionStartedAt: resolveSessionStartedAt(task, this.logUtcCutoff()),
         sessionBaseMinutes: resolveSessionBaseMinutes(task),
         hostawayReservationId: task.HostawayReservation ?? null,
         hostawayListingId: task.HostawayListingID ?? null,
@@ -686,7 +699,7 @@ export class CleaningTasksService {
       supervisionObserv: task.SupervisionObserv ?? null,
       teamObservations: stripDraftObservations(task.TeamObservations),
       isPaused: isPausedTask(task),
-      sessionStartedAt: resolveSessionStartedAt(task),
+      sessionStartedAt: resolveSessionStartedAt(task, this.logUtcCutoff()),
       sessionBaseMinutes: resolveSessionBaseMinutes(task),
       hostawayReservation: task.HostawayReservation ?? null,
       hostawayListingId: task.HostawayListingID ?? null,
@@ -750,7 +763,7 @@ export class CleaningTasksService {
       supervisionObserv: task.SupervisionObserv ?? null,
       teamObservations: stripDraftObservations(task.TeamObservations),
       isPaused: isPausedTask(task),
-      sessionStartedAt: resolveSessionStartedAt(task),
+      sessionStartedAt: resolveSessionStartedAt(task, this.logUtcCutoff()),
       sessionBaseMinutes: resolveSessionBaseMinutes(task),
       hostawayReservation: task.HostawayReservation ?? null,
       checkoutDate: task.CheckoutDate ?? null,
@@ -868,7 +881,7 @@ export class CleaningTasksService {
         // escritura de la pantalla de ejecución; no se muestra como observación.
         draftObservations: extractDraftObservations(task.TeamObservations),
         isPaused: isPausedTask(task),
-        sessionStartedAt: resolveSessionStartedAt(task),
+        sessionStartedAt: resolveSessionStartedAt(task, this.logUtcCutoff()),
         sessionBaseMinutes: resolveSessionBaseMinutes(task),
         hostawayReservation: task.HostawayReservation ?? null,
         hostawayListingId: task.HostawayListingID ?? null,
@@ -1047,8 +1060,8 @@ export class CleaningTasksService {
       // La de reinicio anota además el tiempo que la tarea ya arrastraba, para
       // poder descontarlo si esta sesión se pausa y se reanuda.
       const note = wasPaused
-        ? `${RESUME_MARKER}: ${this.formatNoteTimestamp(now)}]`
-        : `${RESTART_MARKER}: ${this.formatNoteTimestamp(now)} | ${this.formatMinutesForNote(
+        ? `${RESUME_MARKER}: ${formatLogTimestamp(now)}]`
+        : `${RESTART_MARKER}: ${formatLogTimestamp(now)} | ${this.formatMinutesForNote(
             this.toNumber(task.ExecutionTime),
           )}min]`;
 
@@ -1149,7 +1162,7 @@ export class CleaningTasksService {
       TeamObservations: this.withDraftObservations(
         this.appendNote(
           stripDraftObservations(task.TeamObservations),
-          `${PAUSE_MARKER}: ${this.formatNoteTimestamp(now)}]: ${this.escapeBraces(reason)}`,
+          `${PAUSE_MARKER}: ${formatLogTimestamp(now)}]: ${this.escapeBraces(reason)}`,
         ),
         dto.draftObservations,
       ),
@@ -1837,17 +1850,17 @@ export class CleaningTasksService {
     return Math.round(minutes * 100) / 100;
   }
 
-  /**
-   * Fecha y hora para las marcas de la bitácora: `2026-08-19 | 10:20`, en la zona
-   * horaria del servidor. Formateada a mano y no con toLocaleString para que no
-   * dependa del locale de la máquina: la marca de reanudación se vuelve a leer
-   * después para reconstruir el cero del cronómetro.
-   */
-  private formatNoteTimestamp(isoDate: string): string {
-    const date = new Date(isoDate);
-    const pad = (value: number) => String(value).padStart(2, '0');
-    const day = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
-    return `${day} | ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  /** Corte de las marcas viejas escritas en UTC; ver `CLEANING_LOG_TZ_CUTOFF`. */
+  private logUtcCutoff(): Date | null {
+    const raw = this.configService.get<string>('CLEANING_LOG_TZ_CUTOFF');
+    const cutoff = parseUtcCutoff(raw);
+    if (raw && !cutoff && !this.cutoffWarned) {
+      this.cutoffWarned = true;
+      this.logger.warn(
+        'CLEANING_LOG_TZ_CUTOFF no es una fecha ISO válida: se ignora',
+      );
+    }
+    return cutoff;
   }
 
   /**

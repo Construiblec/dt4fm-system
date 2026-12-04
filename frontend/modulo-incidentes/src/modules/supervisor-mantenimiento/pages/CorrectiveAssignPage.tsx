@@ -19,6 +19,10 @@ import type {
   Assignee,
   SupervisedMaintenance,
 } from "@/modules/supervisor-mantenimiento/types/SupervisedMaintenance";
+import {
+  groupAssignees,
+  teamsOf,
+} from "@/modules/supervisor-mantenimiento/utils/assigneeGroups";
 import { getEmployeeId } from "@/shared/auth/session";
 import { PrioritySelector } from "@/shared/components/PrioritySelector";
 import { SearchableSelect } from "@/shared/components/SearchableSelect";
@@ -60,6 +64,7 @@ export const CorrectiveAssignPage = () => {
   const [fecha, setFecha] = useState("");
   const [hora, setHora] = useState("");
   const [teamId, setTeamId] = useState<number | null>(null);
+  const [teamTouched, setTeamTouched] = useState(false);
   const [assigneeId, setAssigneeId] = useState<number | null>(null);
   const [assetId, setAssetId] = useState("");
   const [notes, setNotes] = useState("");
@@ -78,6 +83,9 @@ export const CorrectiveAssignPage = () => {
         const data = detail.data;
         setMaintenance(data);
         setEmployees(people.data);
+        const assignable = groupAssignees(people.data, [getEmployeeId()])
+          .flatMap((group) => group.employees)
+          .some((employee) => employee.id === data.assignee?.id);
         setCategories(categoryList);
         setCategoryId(data.category?.id ?? null);
         setSubcategoryId(data.subcategory ? String(data.subcategory.id) : "");
@@ -86,9 +94,9 @@ export const CorrectiveAssignPage = () => {
         setPriority(toPriorityCode(data.priority?.code));
         setFecha(toDateTimeLocal(data.plannedStart).slice(0, 10));
         setHora(toDateTimeLocal(data.plannedStart).slice(11, 16));
-        setTeamId(data.team?.id ?? null);
         // Un correctivo reabierto vuelve con su responsable: se propone el mismo
-        setAssigneeId(data.assignee?.id ?? null);
+        // si sigue siendo asignable (no proveedor ni el propio supervisor).
+        setAssigneeId(assignable ? (data.assignee?.id ?? null) : null);
         setAssetId(data.asset ? String(data.asset.id) : "");
       })
       .catch((err) =>
@@ -103,26 +111,12 @@ export const CorrectiveAssignPage = () => {
   }, [id]);
 
   // El rol no lee la clase `Team`: los equipos salen de las fichas de empleado
-  const teams = useMemo(() => {
-    const byId = new Map<number, string>();
-    employees.forEach((employee) => {
-      if (employee.team) byId.set(employee.team.id, employee.team.name);
-    });
-    return [...byId.entries()].map(([teamKey, name]) => ({
-      id: teamKey,
-      name,
-    }));
-  }, [employees]);
+  const teams = useMemo(() => teamsOf(employees), [employees]);
 
   const selfId = getEmployeeId();
-  const candidates = useMemo(
-    () =>
-      employees.filter(
-        (employee) =>
-          (teamId === null || employee.team?.id === teamId) &&
-          employee.id !== selfId,
-      ),
-    [employees, teamId, selfId],
+  const groups = useMemo(
+    () => groupAssignees(employees, [selfId]),
+    [employees, selfId],
   );
 
   const assetOptions = useMemo(
@@ -167,24 +161,21 @@ export const CorrectiveAssignPage = () => {
             ? "Elige la prioridad."
             : plannedStartProblem(fecha, hora)
               ? plannedStartProblem(fecha, hora)
-              : teamId === null
-                ? "Elige el equipo de trabajo."
-                : assigneeId === null
-                  ? "Elige a la persona responsable."
-                  : null;
+              : assigneeId === null
+                ? "Elige a la persona responsable."
+                : null;
 
   const close = () => navigate(detailPath);
 
   const handleSubmit = async () => {
-    if (!maintenance || missing || assigneeId === null || teamId === null)
-      return;
+    if (!maintenance || missing || assigneeId === null) return;
 
     try {
       setSaving(true);
       setError(null);
       const response = await assignMaintenance("corrective", maintenance.id, {
         assigneeId,
-        teamId,
+        ...(teamId !== null ? { teamId } : {}),
         priority: priority ?? undefined,
         categoryId: category?.id,
         subcategoryId: subcategory?.id,
@@ -323,56 +314,64 @@ export const CorrectiveAssignPage = () => {
           </FormCard>
 
           <FormCard>
-            <FormField label="Equipo de trabajo" htmlFor="assignTeam">
+            <FormField
+              label="Responsable"
+              htmlFor="assignAssignee"
+              help="Puedes elegir a cualquier persona de la empresa."
+            >
               <select
-                id="assignTeam"
-                value={teamId ?? ""}
+                id="assignAssignee"
+                value={assigneeId ?? ""}
                 onChange={(event) => {
-                  setTeamId(
-                    event.target.value ? Number(event.target.value) : null,
-                  );
-                  setAssigneeId(null);
+                  const next = event.target.value
+                    ? Number(event.target.value)
+                    : null;
+                  setAssigneeId(next);
+                  // Se propone su equipo solo si la orden no tiene y no se eligió uno
+                  const picked = employees.find((e) => e.id === next);
+                  if (!teamTouched && !maintenance.team && picked?.team) {
+                    setTeamId(picked.team.id);
+                  }
                 }}
                 className={formInputClass}
               >
-                <option value="">Selecciona un equipo…</option>
-                {teams.map((team) => (
-                  <option key={team.id} value={team.id}>
-                    {team.name}
-                  </option>
+                <option value="">Selecciona una persona…</option>
+                {groups.map((group) => (
+                  <optgroup key={group.key} label={group.label}>
+                    {group.employees.map((employee) => (
+                      <option key={employee.id} value={employee.id}>
+                        {employee.name}
+                      </option>
+                    ))}
+                  </optgroup>
                 ))}
               </select>
             </FormField>
 
             <FormField
-              label="Responsable"
-              htmlFor="assignAssignee"
-              help={
-                teamId !== null && candidates.length === 0
-                  ? "No hay personas disponibles en este equipo."
-                  : "Solo aparecen las personas del equipo elegido."
-              }
+              label="Equipo de trabajo"
+              htmlFor="assignTeam"
+              note="opcional"
             >
               <select
-                id="assignAssignee"
-                value={assigneeId ?? ""}
-                disabled={teamId === null}
-                onChange={(event) =>
-                  setAssigneeId(
+                id="assignTeam"
+                value={teamId ?? ""}
+                onChange={(event) => {
+                  setTeamTouched(true);
+                  setTeamId(
                     event.target.value ? Number(event.target.value) : null,
-                  )
-                }
+                  );
+                }}
                 className={formInputClass}
               >
                 <option value="">
-                  {teamId === null
-                    ? "Elige primero el equipo"
-                    : "Selecciona una persona…"}
+                  {maintenance.team
+                    ? `Mantener equipo actual (${maintenance.team.name})`
+                    : "Mantener equipo actual"}
                 </option>
-                {candidates.map((employee) => (
-                  <option key={employee.id} value={employee.id}>
-                    {employee.name}
-                    {employee.isSupplier ? " · proveedor" : ""}
+                {teams.map((team) => (
+                  <option key={team.id} value={team.id}>
+                    {team.name}
                   </option>
                 ))}
               </select>

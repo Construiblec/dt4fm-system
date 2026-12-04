@@ -5,6 +5,7 @@ import {
   Logger,
 } from '@nestjs/common';
 import FormData from 'form-data';
+import { equalsCondition } from '../../common/integrations/maint-filter.util';
 import { describeError } from '../../common/logging/describe-error.util';
 import { toImageDataUrl } from '../../common/utils/image-data-url.util';
 import {
@@ -26,7 +27,10 @@ type EmployeeCard = {
 
 type EmployeeCardsResponse = {
   data?: EmployeeCard[];
+  meta?: { total?: number };
 };
+
+const EMPLOYEES_PAGE_SIZE = 500;
 
 /**
  * Identidad y rol del llamante. La forma la define `OpenmaintAuthService`, que
@@ -162,8 +166,19 @@ export class OpenmaintService {
     return this.getCardsByBuilding('CommonAreas', buildingId, sessionId);
   }
 
-  async getIncidentsByAssignee(sessionId: string, employeeId: number) {
-    return this.getIncidentsBy(sessionId, 'Assignee', employeeId, 'Sorting');
+  /** Con `statusIds` solo trae esos estados, antes de recortar a 50. */
+  async getIncidentsByAssignee(
+    sessionId: string,
+    employeeId: number,
+    statusIds?: number[],
+  ) {
+    return this.getIncidentsBy(
+      sessionId,
+      'Assignee',
+      employeeId,
+      'Sorting',
+      statusIds,
+    );
   }
 
   async getIncidentsByRequester(sessionId: string, employeeId: number) {
@@ -180,18 +195,28 @@ export class OpenmaintService {
     attribute: 'Assignee' | 'Requester',
     employeeId: number,
     sortBy: string,
+    statusIds?: number[],
   ) {
     const encodedSort = encodeURIComponent(
       JSON.stringify([{ property: sortBy, direction: 'DESC' }]),
     );
-    const searchFilter = {
-      attribute: {
-        simple: {
-          attribute,
-          operator: 'equal',
-          value: [employeeId],
-        },
+    const owner = {
+      simple: {
+        attribute,
+        operator: 'equal',
+        value: [employeeId],
       },
+    };
+    const statusConditions = (statusIds ?? []).map((id) =>
+      equalsCondition('ProcessStatus', id),
+    );
+    // `equal` con varios valores no sirve como IN: se compone un `or`.
+    const status =
+      statusConditions.length > 1
+        ? { or: statusConditions }
+        : statusConditions[0];
+    const searchFilter = {
+      attribute: status ? { and: [owner, status] } : owner,
     };
 
     const encodedFilter = encodeURIComponent(JSON.stringify(searchFilter));
@@ -416,27 +441,46 @@ export class OpenmaintService {
     sessionId: string,
     teamId?: number,
   ): Promise<EmployeeCardsResponse> {
-    const params = new URLSearchParams({ limit: '500' });
-
-    if (teamId !== undefined) {
-      params.set(
-        'filter',
-        JSON.stringify({
-          attribute: {
-            simple: {
-              attribute: 'Team',
-              operator: 'equal',
-              value: [String(teamId)],
+    const filter =
+      teamId === undefined
+        ? undefined
+        : JSON.stringify({
+            attribute: {
+              simple: {
+                attribute: 'Team',
+                operator: 'equal',
+                value: [String(teamId)],
+              },
             },
-          },
-        }),
-      );
+          });
+
+    // Se pagina hasta `meta.total`; una página corta o vacía corta el bucle.
+    const data: EmployeeCard[] = [];
+    let total: number | undefined;
+    for (;;) {
+      const params = new URLSearchParams({
+        limit: String(EMPLOYEES_PAGE_SIZE),
+        offset: String(data.length),
+      });
+      if (filter) params.set('filter', filter);
+
+      const page = (await this.client.get(
+        `/classes/Employee/cards?${params.toString()}`,
+        sessionId,
+      )) as EmployeeCardsResponse;
+      const rows = page.data ?? [];
+      data.push(...rows);
+      total = page.meta?.total;
+      if (
+        rows.length < EMPLOYEES_PAGE_SIZE ||
+        total === undefined ||
+        data.length >= total
+      ) {
+        break;
+      }
     }
 
-    return (await this.client.get(
-      `/classes/Employee/cards?${params.toString()}`,
-      sessionId,
-    )) as EmployeeCardsResponse;
+    return { data, meta: { total: total ?? data.length } };
   }
 
   /** Como `getEmployeeCard`, pero un fallo se propaga: quien decide sobre ella no puede asumir. */

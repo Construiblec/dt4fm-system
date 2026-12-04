@@ -10,6 +10,7 @@ import { CleaningSupervisionsOpenmaintService } from './cleaning-supervisions.op
 import { CleaningSupervisionsService } from './cleaning-supervisions.service';
 import { CleaningTasksOpenmaintService } from './cleaning-tasks.openmaint.service';
 import { CleaningTasksService } from './cleaning-tasks.service';
+import { formatLogTimestamp } from './utils/team-log-marks.util';
 import { createTestDataVisibilityMock } from '../../../test/mocks/gateways.mock';
 
 type Row = Record<string, unknown>;
@@ -117,7 +118,7 @@ const defaultRoutes: Route[] = [
 ];
 
 /** Servicios reales sobre un cliente HTTP simulado. */
-const build = (routes: Route[] = []) => {
+const build = (routes: Route[] = [], cutoff?: string) => {
   const all = [...routes, ...defaultRoutes];
   const get = jest.fn(async (path: string): Promise<unknown> => {
     await Promise.resolve();
@@ -172,7 +173,7 @@ const build = (routes: Route[] = []) => {
     unused,
     tasksGateway,
     unused,
-    unused,
+    { get: jest.fn(() => cutoff) } as never,
     supervisions,
     unused,
     createTestDataVisibilityMock() as never,
@@ -183,6 +184,7 @@ const build = (routes: Route[] = []) => {
     supervisions,
     supervisionsGateway,
     session as never,
+    { get: jest.fn(() => cutoff) } as never,
     createTestDataVisibilityMock() as never,
   );
   const paths = () => get.mock.calls.map(([path]) => path);
@@ -472,17 +474,58 @@ describe('CleaningReadService', () => {
     });
   });
 
+  describe('corte de zona de la bitácora', () => {
+    const CUTOFF = '2026-11-21T00:00:00Z';
+    const card = {
+      ...TASK,
+      _id: 14,
+      phase: 2216379,
+      _phase_description: 'InExecution',
+      ActualStartTime: '2026-11-20T14:00:07Z',
+      ActualEndTime: null,
+      ExecutionTime: 0,
+      TeamObservations: '[Reanudado: 2026-11-20 | 14:34]',
+    };
+    const cards: Route = [
+      /CleaningTask\/cards\?/,
+      { data: [card], meta: { total: 1 } },
+    ];
+
+    it('events: la marca anterior al corte se lee como UTC', async () => {
+      const old = await build([cards], CUTOFF).service.events({
+        from: '2026-11-19T00:00:00.000Z',
+        to: '2026-11-22T00:00:00.000Z',
+      });
+      expect(old.find((e) => e.type === 'resume')?.at).toBe(
+        '2026-11-20T14:34:00.000Z',
+      );
+      const fresh = await build([cards]).service.events({
+        from: '2026-11-19T00:00:00.000Z',
+        to: '2026-11-22T00:00:00.000Z',
+      });
+      expect(fresh.find((e) => e.type === 'resume')?.at).toBe(
+        '2026-11-20T19:34:00.000Z',
+      );
+    });
+
+    it('list: sessionStartedAt respeta el corte', async () => {
+      const withCutoff = await build([cards], CUTOFF).service.list(page);
+      expect(withCutoff.items[0].sessionStartedAt).toBe(
+        '2026-11-20T14:34:00.000Z',
+      );
+      const without = await build([cards]).service.list(page);
+      expect(without.items[0].sessionStartedAt).toBe(
+        '2026-11-20T19:34:00.000Z',
+      );
+    });
+  });
+
   describe('events', () => {
-    // Rango ancho: las marcas de la bitácora se leen en la zona de la máquina.
     const range = {
       from: '2026-11-19T00:00:00.000Z',
       to: '2026-11-22T00:00:00.000Z',
     };
-    const stamp = (iso: string) => {
-      const d = new Date(iso);
-      const pad = (n: number) => String(n).padStart(2, '0');
-      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} | ${pad(d.getHours())}:${pad(d.getMinutes())}`;
-    };
+    const stamp = (iso: string) => formatLogTimestamp(iso);
     const running = {
       ...TASK,
       _id: 11,

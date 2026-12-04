@@ -6,12 +6,15 @@ import {
 } from "@/modules/incidentes/constants/correctiveStatus";
 import { PREVENTIVE_STATUS_LABELS } from "@/modules/incidentes/constants/preventiveStatus";
 import type { MaintenanceKind } from "@/modules/supervisor-mantenimiento/types/SupervisedMaintenance";
+import { ShowCompletedToggle } from "@/shared/components/ShowCompletedToggle";
 import { DateField } from "@/shared/components/DateField";
 
 type Props = {
   kind: MaintenanceKind;
   status: string;
   onStatusChange: (value: string) => void;
+  showCompleted: boolean;
+  onShowCompletedChange: (value: boolean) => void;
   /** Rango aplicado, en `YYYY-MM-DD`; solo lo usa el preventivo. */
   from: string;
   to: string;
@@ -44,6 +47,8 @@ export const SupervisionFilters = ({
   kind,
   status,
   onStatusChange,
+  showCompleted,
+  onShowCompletedChange,
   from,
   to,
   onDateRangeApply,
@@ -157,6 +162,13 @@ export const SupervisionFilters = ({
           <Eraser className="h-4 w-4" />
         </button>
       </div>
+
+      {/* Con un estado elegido el toggle no aplica: se muestra ese estado tal cual */}
+      <ShowCompletedToggle
+        checked={showCompleted}
+        onChange={onShowCompletedChange}
+        disabled={status !== "ALL"}
+      />
     </div>
   );
 };
