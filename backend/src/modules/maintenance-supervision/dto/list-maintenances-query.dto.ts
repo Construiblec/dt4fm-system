@@ -66,6 +66,21 @@ export class ListMaintenancesQueryDto {
 
   @ApiPropertyOptional({
     description:
+      'true → excluye los estados cerrados (Completed y Canceled). Se ignora ' +
+      'si viene `status`; omitido o false → sin exclusión.',
+    example: true,
+  })
+  @IsOptional()
+  @Transform(({ value }) => {
+    if (value === 'true' || value === true) return true;
+    if (value === 'false' || value === false) return false;
+    return undefined;
+  })
+  @IsBoolean()
+  hideClosed?: boolean;
+
+  @ApiPropertyOptional({
+    description:
       'Filtra por `ExpExecStartDate` (inicio previsto) desde este instante, ' +
       '**incluido**. ISO-8601. Se espera el comienzo del día en la zona del ' +
       'usuario, porque es quien sabe en qué huso está.',

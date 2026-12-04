@@ -25,6 +25,7 @@ import {
 } from '../../integrations/openmaint/maint-category-catalog.service';
 import {
   PM_ACTIONS,
+  PM_OPEN_STATUS_IDS,
   PM_STATUS_CODE_TO_NAME,
   PM_STATUS_IDS,
   PM_STATUS_NAME_TO_ID,
@@ -37,6 +38,7 @@ import {
 import {
   CM_ACTIONS,
   CM_ASSIGNEE_WRITABLE_STATUS,
+  CM_OPEN_STATUS_IDS,
   CM_PENDING_REVIEW_STATUS,
   CM_PLANNED_START_WRITABLE_STATUS,
   CM_PRIORITY_CODES,
@@ -165,7 +167,9 @@ export class MaintenanceSupervisionService {
     const offset = query.offset ?? 0;
     const statusIds = query.status
       ? [this.resolveCorrectiveStatus(query.status)]
-      : undefined;
+      : query.hideClosed
+        ? CM_OPEN_STATUS_IDS
+        : undefined;
 
     const response = await this.call(
       () =>
@@ -208,7 +212,9 @@ export class MaintenanceSupervisionService {
     const offset = query.offset ?? 0;
     const statusIds = query.status
       ? [this.resolvePreventiveStatus(query.status)]
-      : undefined;
+      : query.hideClosed
+        ? PM_OPEN_STATUS_IDS
+        : undefined;
 
     if (query.from && query.to && new Date(query.from) > new Date(query.to)) {
       throw new BadRequestException(

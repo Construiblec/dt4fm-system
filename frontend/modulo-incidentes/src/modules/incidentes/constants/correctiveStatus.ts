@@ -81,6 +81,12 @@ export const getCorrectiveStatusLevel = (
   statusCode: string | null,
 ): StatusLevel | undefined => CORRECTIVE_STATUS_LEVELS[statusCode ?? ""];
 
+/** Aprobado o cancelado: el trabajo ya no tiene nada pendiente. */
+export const isCorrectiveClosed = (statusCode: string | null): boolean => {
+  const level = getCorrectiveStatusLevel(statusCode);
+  return level === "done" || level === "discarded";
+};
+
 export const getCorrectiveStatusBadge = (statusCode: string | null) =>
   badgeClass(getCorrectiveStatusLevel(statusCode));
 

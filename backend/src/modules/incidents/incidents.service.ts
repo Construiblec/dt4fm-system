@@ -16,6 +16,7 @@ import { resolveReporter } from '../../common/utils/corrective-reporter.util';
 import { OpenmaintService } from '../../integrations/openmaint/openmaint.service';
 import {
   CM_DERIVED_ASSIGNED,
+  CM_OPEN_STATUS_IDS,
   CM_PRIORITY_CODES,
   resolveCorrectiveStatus,
 } from '../maintenance-supervision/constants/corrective-maint.constants';
@@ -379,13 +380,18 @@ export class IncidentsService {
     };
   }
 
-  async getMyIncidents(employeeId: number, sessionId: string) {
+  async getMyIncidents(
+    employeeId: number,
+    sessionId: string,
+    hideClosed = false,
+  ) {
     let response: OpenmaintIncidentListResponse;
 
     try {
       response = (await this.openmaintService.getIncidentsByAssignee(
         sessionId,
         employeeId,
+        hideClosed ? CM_OPEN_STATUS_IDS : undefined,
       )) as OpenmaintIncidentListResponse;
     } catch {
       throw new BadGatewayException(

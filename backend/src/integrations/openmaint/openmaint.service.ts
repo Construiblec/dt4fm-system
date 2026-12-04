@@ -5,6 +5,7 @@ import {
   Logger,
 } from '@nestjs/common';
 import FormData from 'form-data';
+import { equalsCondition } from '../../common/integrations/maint-filter.util';
 import { describeError } from '../../common/logging/describe-error.util';
 import { toImageDataUrl } from '../../common/utils/image-data-url.util';
 import {
@@ -162,8 +163,19 @@ export class OpenmaintService {
     return this.getCardsByBuilding('CommonAreas', buildingId, sessionId);
   }
 
-  async getIncidentsByAssignee(sessionId: string, employeeId: number) {
-    return this.getIncidentsBy(sessionId, 'Assignee', employeeId, 'Sorting');
+  /** Con `statusIds` solo trae esos estados, antes de recortar a 50. */
+  async getIncidentsByAssignee(
+    sessionId: string,
+    employeeId: number,
+    statusIds?: number[],
+  ) {
+    return this.getIncidentsBy(
+      sessionId,
+      'Assignee',
+      employeeId,
+      'Sorting',
+      statusIds,
+    );
   }
 
   async getIncidentsByRequester(sessionId: string, employeeId: number) {
@@ -180,18 +192,28 @@ export class OpenmaintService {
     attribute: 'Assignee' | 'Requester',
     employeeId: number,
     sortBy: string,
+    statusIds?: number[],
   ) {
     const encodedSort = encodeURIComponent(
       JSON.stringify([{ property: sortBy, direction: 'DESC' }]),
     );
-    const searchFilter = {
-      attribute: {
-        simple: {
-          attribute,
-          operator: 'equal',
-          value: [employeeId],
-        },
+    const owner = {
+      simple: {
+        attribute,
+        operator: 'equal',
+        value: [employeeId],
       },
+    };
+    const statusConditions = (statusIds ?? []).map((id) =>
+      equalsCondition('ProcessStatus', id),
+    );
+    // `equal` con varios valores no sirve como IN: se compone un `or`.
+    const status =
+      statusConditions.length > 1
+        ? { or: statusConditions }
+        : statusConditions[0];
+    const searchFilter = {
+      attribute: status ? { and: [owner, status] } : owner,
     };
 
     const encodedFilter = encodeURIComponent(JSON.stringify(searchFilter));

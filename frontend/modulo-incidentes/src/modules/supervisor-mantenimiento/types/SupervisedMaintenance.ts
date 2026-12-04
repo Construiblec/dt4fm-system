@@ -68,6 +68,8 @@ export type Assignee = {
 export type ListParams = {
   status?: string;
   assigned?: boolean;
+  /** Excluye aprobados y cancelados; el backend lo ignora si hay `status`. */
+  hideClosed?: boolean;
   limit?: number;
   offset?: number;
   /**

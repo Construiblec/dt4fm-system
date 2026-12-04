@@ -57,6 +57,7 @@ export const getApiErrorMessage = (
 const buildQuery = ({
   status,
   assigned,
+  hideClosed,
   limit = 10,
   offset = 0,
   from,
@@ -67,6 +68,7 @@ const buildQuery = ({
   params.set("offset", String(offset));
   if (status) params.set("status", status);
   if (assigned !== undefined) params.set("assigned", String(assigned));
+  if (hideClosed) params.set("hideClosed", "true");
   if (from) params.set("from", from);
   if (to) params.set("to", to);
   return params.toString();

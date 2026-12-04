@@ -27,6 +27,13 @@ export const CM_STATUS_IDS = {
 
 export type CmStatusId = (typeof CM_STATUS_IDS)[keyof typeof CM_STATUS_IDS];
 
+/** Estados aún abiertos: todos salvo Completed y Canceled. */
+export const CM_OPEN_STATUS_IDS: CmStatusId[] = Object.values(
+  CM_STATUS_IDS,
+).filter(
+  (id) => id !== CM_STATUS_IDS.COMPLETED && id !== CM_STATUS_IDS.CANCELED,
+);
+
 /**
  * Nombre estable de cada estado, expuesto por la API pública. No se usa la
  * descripción de OpenMAINT porque viene traducida según el idioma de la sesión.
