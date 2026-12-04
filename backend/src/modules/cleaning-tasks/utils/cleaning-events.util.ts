@@ -37,6 +37,7 @@ export const extractCleaningEvents = (
     TeamObservations?: string | null;
   },
   phase: string,
+  utcCutoff?: Date | null,
 ): RawCleaningEvent[] => {
   const events: RawCleaningEvent[] = [];
 
@@ -52,6 +53,7 @@ export const extractCleaningEvents = (
 
   for (const mark of parseLogMarks(
     stripDraftObservations(card.TeamObservations),
+    utcCutoff,
   )) {
     events.push({
       type: mark.kind,

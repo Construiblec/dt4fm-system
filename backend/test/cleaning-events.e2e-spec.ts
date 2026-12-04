@@ -1,6 +1,7 @@
 import { INestApplication } from '@nestjs/common';
 import type { Server } from 'http';
 import request, { Response } from 'supertest';
+import { formatLogTimestamp } from '../src/modules/cleaning-tasks/utils/team-log-marks.util';
 import { CleaningTasksSessionService } from '../src/modules/cleaning-tasks/cleaning-tasks.session.service';
 import { PHASE_IDS } from '../src/modules/cleaning-tasks/constants/phase.constants';
 import { CleaningStore, upstreamError } from './helpers/cleaning-store';
@@ -17,12 +18,8 @@ const WRITE_KEY = 'e2e-escritura-acceso-0123456789abcdefghij';
 const FROM = '2026-11-20T05:00:00Z';
 const TO = '2026-11-21T05:00:00Z';
 
-// Las horas de la bitácora se escriben y leen en la zona del servidor.
-const stamp = (iso: string) => {
-  const d = new Date(iso);
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} | ${pad(d.getHours())}:${pad(d.getMinutes())}`;
-};
+// Las horas de la bitácora se escriben y leen en hora de Guayaquil.
+const stamp = (iso: string) => formatLogTimestamp(iso);
 
 describe('API de limpiezas: eventos (e2e)', () => {
   let app: INestApplication;
