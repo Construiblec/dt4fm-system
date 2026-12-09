@@ -33,14 +33,20 @@ export type PreventiveChecklistItem = {
   isResolved: boolean;
   /** Equipo concreto sobre el que se ejecuta la actividad */
   equipment: string | null;
+  /** Id de ese equipo; con `taskDefId` identifica la fila en un plan sobre un grupo */
+  ci: number | null;
   /** Solo en los tipos con desplegable (`lookup`, `posneg`, `flag`) */
   options?: ChecklistOption[];
 };
 
 export type ChecklistAnswer = {
   taskDefId: number;
+  /** Sin equipo, la respuesta vale para la actividad en todos sus equipos */
+  ci?: number | null;
   value: string;
 };
+
+const rowKey = (taskDefId: number, ci: number) => `${taskDefId}:${ci}`;
 
 const KINDS_WITH_OPTIONS: ChecklistFieldKind[] = ['lookup', 'posneg', 'flag'];
 
@@ -91,12 +97,26 @@ export class PreventiveChecklistService {
     const card = await this.requireCard(sessionId, processId);
     const rawItems = this.parseItems(card);
 
+    const answerByRow = new Map(
+      answers
+        .filter((answer) => answer.ci != null)
+        .map((answer) => [
+          rowKey(answer.taskDefId, answer.ci as number),
+          answer.value,
+        ]),
+    );
+    // Versiones anteriores de la PWA no mandan `ci`
     const answerByTaskDef = new Map(
-      answers.map((answer) => [answer.taskDefId, answer.value]),
+      answers
+        .filter((answer) => answer.ci == null)
+        .map((answer) => [answer.taskDefId, answer.value]),
     );
 
     const merged = rawItems.map((item) => {
-      const answer = answerByTaskDef.get(item.TaskDef);
+      const answer =
+        (item.CI != null
+          ? answerByRow.get(rowKey(item.TaskDef, item.CI))
+          : undefined) ?? answerByTaskDef.get(item.TaskDef);
 
       if (answer === undefined) {
         return item;
@@ -302,6 +322,7 @@ export class PreventiveChecklistService {
           value: item.Outcome ?? null,
           isResolved: this.isResolved(item),
           equipment: item._CI_description ?? null,
+          ci: item.CI ?? null,
           ...(KINDS_WITH_OPTIONS.includes(kind)
             ? { options: optionsByTaskDef.get(item.TaskDef) ?? [] }
             : {}),

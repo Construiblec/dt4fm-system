@@ -28,6 +28,10 @@ import { usePreventiveMaintenanceAttachments } from "@/modules/incidentes/hooks/
 import { usePreventiveMaintenanceDocuments } from "@/modules/incidentes/hooks/usePreventiveMaintenanceDocuments";
 import { usePreventiveMaintenanceHistory } from "@/modules/incidentes/hooks/usePreventiveMaintenanceHistory";
 import {
+  groupByEquipment,
+  isGroupComplete,
+} from "@/modules/incidentes/utils/checklistGroups";
+import {
   completePreventiveMaintenance,
   deletePreventiveMaintenanceDocument,
   getSuspensionReasons,
@@ -188,10 +192,19 @@ export const PreventiveMaintenanceDetailPage = () => {
 
   const canComplete = Boolean(maintenance?.canComplete) && isComplete;
 
+  // Un plan sobre un grupo repite el checklist por equipo
+  const equipmentGroups = groupByEquipment(checklistItems);
+  const isGrouped = equipmentGroups.length > 1;
+  const completedGroups = equipmentGroups.filter((group) =>
+    isGroupComplete(group, answers),
+  ).length;
+
   const validationMessage = !maintenance?.canComplete
     ? "Este mantenimiento no está en ejecución, no puede finalizarse."
     : !isComplete
-      ? `Completa todas las actividades del checklist (${completedCount}/${totalCount} resueltas)`
+      ? isGrouped
+        ? "Completa las actividades de todos los equipos para finalizar."
+        : `Completa todas las actividades del checklist (${completedCount}/${totalCount} resueltas)`
       : null;
 
   const handleConfirmComplete = async () => {
@@ -553,6 +566,9 @@ export const PreventiveMaintenanceDetailPage = () => {
                     <div className="rounded-2xl bg-slate-50 p-4">
                       <p className="text-sm font-semibold text-slate-900">
                         {completedCount}/{totalCount} actividades resueltas
+                        {isGrouped
+                          ? ` · ${completedGroups} de ${equipmentGroups.length} equipos`
+                          : null}
                       </p>
                       <p className="mt-2 text-sm text-slate-500">
                         {validationMessage ??

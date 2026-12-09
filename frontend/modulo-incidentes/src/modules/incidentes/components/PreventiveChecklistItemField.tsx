@@ -1,4 +1,5 @@
 import { CalendarDays, Check, Clock, X } from "lucide-react";
+import { checklistRowKey } from "@/modules/incidentes/utils/checklistGroups";
 import type {
   ChecklistFieldKind,
   ChecklistOption,
@@ -116,7 +117,7 @@ export const PreventiveChecklistItemField = ({
   value,
   onChange,
 }: Props) => {
-  const inputId = `checklist-item-${item.taskDefId}`;
+  const inputId = `checklist-item-${checklistRowKey(item)}`;
 
   const handleInput = (next: string) =>
     onChange(toOutcomeValue(item.kind, next));

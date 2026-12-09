@@ -142,6 +142,8 @@ export type ChecklistRawItem = {
   Outcome: string | number | null;
   ND: boolean;
   Modified: boolean;
+  /** Equipo de la fila: un plan sobre un grupo repite cada actividad por equipo */
+  CI?: number | null;
   _TaskDef_description?: string | null;
   _CI_description?: string | null;
   [key: string]: unknown;

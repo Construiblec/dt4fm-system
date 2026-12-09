@@ -3,10 +3,15 @@ import type {
   ChecklistAnswer,
   PreventiveChecklistItem,
 } from "@/modules/incidentes/types/PreventiveChecklist";
+import {
+  checklistRowKey,
+  countAnswered,
+} from "@/modules/incidentes/utils/checklistGroups";
 
 type Result = {
-  answers: Record<number, string>;
-  setAnswer: (taskDefId: number, value: string) => void;
+  /** Respuestas por `checklistRowKey` */
+  answers: Record<string, string>;
+  setAnswer: (rowKey: string, value: string) => void;
   completedCount: number;
   totalCount: number;
   isComplete: boolean;
@@ -30,31 +35,27 @@ type Result = {
 export const usePreventiveChecklist = (
   items: PreventiveChecklistItem[],
 ): Result => {
-  const [edits, setEdits] = useState<Record<number, string>>({});
+  const [edits, setEdits] = useState<Record<string, string>>({});
 
   const answers = useMemo(() => {
     const registered = items
       .filter((item) => item.value !== null && item.value !== "")
-      .map((item) => [item.taskDefId, String(item.value)] as const);
+      .map((item) => [checklistRowKey(item), String(item.value)] as const);
 
-    return {
-      ...(Object.fromEntries(registered) as Record<number, string>),
-      ...edits,
-    };
+    return { ...Object.fromEntries(registered), ...edits };
   }, [items, edits]);
 
-  const setAnswer = (taskDefId: number, value: string) =>
-    setEdits((current) => ({ ...current, [taskDefId]: value }));
+  const setAnswer = (rowKey: string, value: string) =>
+    setEdits((current) => ({ ...current, [rowKey]: value }));
 
-  const completedCount = items.filter((item) =>
-    Boolean(answers[item.taskDefId]),
-  ).length;
+  const completedCount = countAnswered(items, answers);
 
   const payload = items
-    .filter((item) => Boolean(answers[item.taskDefId]))
+    .filter((item) => Boolean(answers[checklistRowKey(item)]))
     .map((item) => ({
       taskDefId: item.taskDefId,
-      value: answers[item.taskDefId],
+      ci: item.ci,
+      value: answers[checklistRowKey(item)],
     }));
 
   return {

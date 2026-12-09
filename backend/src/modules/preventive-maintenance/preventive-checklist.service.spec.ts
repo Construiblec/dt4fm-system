@@ -312,6 +312,45 @@ describe('PreventiveChecklistService', () => {
 
       expect(items[1]).toMatchObject({ Outcome: null, Modified: false });
     });
+
+    describe('en un plan sobre un grupo de equipos', () => {
+      // La misma actividad repetida en dos duchas
+      const groupItems = [
+        rawItem(1, T.TEXT, 10, { CI: 501, _CI_description: 'Ducha 101' }),
+        rawItem(1, T.TEXT, 10, { CI: 502, _CI_description: 'Ducha 102' }),
+      ];
+
+      beforeEach(() => {
+        openmaint.findChecklistCard.mockResolvedValue({
+          data: [card(groupItems)],
+        });
+      });
+
+      it('expone el equipo de cada fila', async () => {
+        const items = await service.getChecklist(SESSION_ID, PROCESS_ID);
+
+        expect(items.map((item) => item.ci)).toEqual([501, 502]);
+      });
+
+      it('guarda la respuesta solo en el equipo indicado', async () => {
+        await service.saveChecklist(SESSION_ID, PROCESS_ID, [
+          { taskDefId: 10, ci: 502, value: 'gotea' },
+        ]);
+
+        expect(savedItems().map((item) => item.Outcome)).toEqual([
+          null,
+          'gotea',
+        ]);
+      });
+
+      it('sin equipo, la respuesta vale para todos (PWA anterior)', async () => {
+        await service.saveChecklist(SESSION_ID, PROCESS_ID, [
+          { taskDefId: 10, value: 'ok' },
+        ]);
+
+        expect(savedItems().map((item) => item.Outcome)).toEqual(['ok', 'ok']);
+      });
+    });
   });
 
   /** Actividades escritas en el último `updateChecklistCard`. */
