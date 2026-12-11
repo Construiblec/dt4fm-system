@@ -48,6 +48,27 @@ export type ChecklistAnswer = {
 
 const rowKey = (taskDefId: number, ci: number) => `${taskDefId}:${ci}`;
 
+/**
+ * Resultado legible: en los desplegables el valor es un id y se entrega su
+ * etiqueta. Sin la opción (el lookup falló) no se expone el id: `null` y
+ * `unresolved` para avisar.
+ */
+export function resolveChecklistValue(item: PreventiveChecklistItem): {
+  value: string | number | null;
+  unresolved: boolean;
+} {
+  if (!item.options) return { value: item.value, unresolved: false };
+  if (item.value === null || item.value === '') {
+    return { value: null, unresolved: false };
+  }
+  const option = item.options.find(
+    (candidate) => candidate.id === String(item.value),
+  );
+  return option
+    ? { value: option.label, unresolved: false }
+    : { value: null, unresolved: true };
+}
+
 const KINDS_WITH_OPTIONS: ChecklistFieldKind[] = ['lookup', 'posneg', 'flag'];
 
 /**

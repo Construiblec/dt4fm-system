@@ -5,17 +5,19 @@ export const checklistRowKey = (
   item: Pick<PreventiveChecklistItem, "taskDefId" | "ci">,
 ) => `${item.taskDefId}:${item.ci ?? ""}`;
 
-export type EquipmentGroup = {
+type WithEquipment = { ci: number | null; equipment: string | null };
+
+export type EquipmentGroup<T extends WithEquipment = PreventiveChecklistItem> = {
   key: string;
   equipment: string | null;
-  items: PreventiveChecklistItem[];
+  items: T[];
 };
 
 /** Agrupa por equipo conservando el orden de llegada de equipos y actividades. */
-export const groupByEquipment = (
-  items: PreventiveChecklistItem[],
-): EquipmentGroup[] => {
-  const groups = new Map<string, EquipmentGroup>();
+export const groupByEquipment = <T extends WithEquipment>(
+  items: T[],
+): EquipmentGroup<T>[] => {
+  const groups = new Map<string, EquipmentGroup<T>>();
 
   for (const item of items) {
     const key = String(item.ci ?? "");

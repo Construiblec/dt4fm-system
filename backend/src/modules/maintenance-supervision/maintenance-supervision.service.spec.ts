@@ -45,6 +45,7 @@ describe('MaintenanceSupervisionService (asignación)', () => {
     saveFields: jest.fn(),
   };
   const openmaint = { getEmployees: jest.fn() };
+  const checklist = { getChecklist: jest.fn() };
   const pushDispatch = {
     notifyCorrectiveAssigned: jest.fn(),
     notifyPreventiveAssigned: jest.fn(),
@@ -98,7 +99,56 @@ describe('MaintenanceSupervisionService (asignación)', () => {
       {} as never,
       categories as never,
       createTestDataVisibilityMock() as never,
+      checklist as never,
     );
+  });
+
+  describe('getDetail de un preventivo', () => {
+    const pmCard = {
+      _id: 200,
+      ProcessStatus: PM_STATUS_IDS.EXECUTION,
+      CISubset: 77,
+      _CISubset_description: 'I-Shower',
+      PrevMaintConfig: 28,
+      _PrevMaintConfig_description: 'PMC.0028',
+      Register: null,
+    };
+
+    beforeEach(() => {
+      preventive.findById.mockResolvedValue({ data: pmCard });
+    });
+
+    it('trae equipo, plan y la lista de operación con valores legibles', async () => {
+      checklist.getChecklist.mockResolvedValue([
+        {
+          order: 1,
+          label: 'Revisar presión',
+          kind: 'posneg',
+          value: 5,
+          isResolved: true,
+          equipment: 'Ducha 101',
+          ci: 501,
+          options: [{ id: '5', label: 'Positivo' }],
+        },
+      ]);
+
+      const { data } = await service.getDetail('sid', 'preventive', 200);
+
+      expect(data).toMatchObject({
+        asset: { id: 77, name: 'I-Shower' },
+        plan: { id: 28, name: 'PMC.0028' },
+        log: [],
+        checklist: [{ value: 'Positivo', ci: 501, equipment: 'Ducha 101' }],
+      });
+    });
+
+    it('si la lista falla, el detalle sale sin ella', async () => {
+      checklist.getChecklist.mockRejectedValue(new Error('boom'));
+
+      const { data } = await service.getDetail('sid', 'preventive', 200);
+
+      expect(data).toMatchObject({ checklist: null });
+    });
   });
 
   describe('listAssignees', () => {

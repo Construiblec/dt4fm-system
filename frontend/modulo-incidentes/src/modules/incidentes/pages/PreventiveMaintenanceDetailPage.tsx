@@ -4,45 +4,33 @@ import {
   AlertTriangle,
   ArrowLeft,
   Image as ImageIcon,
-  Paperclip,
   PauseCircle,
 } from "lucide-react";
 import { AppLayout } from "@/app/layout/AppLayout";
-import { UploadFab } from "@/shared/components/UploadFab";
-import { AttachmentListSection } from "@/modules/incidentes/components/AttachmentListSection";
 import { PreventiveChecklist } from "@/modules/incidentes/components/PreventiveChecklist";
 import { PreventiveDetailTabs } from "@/modules/incidentes/components/PreventiveDetailTabs";
 import type { PreventiveDetailTab } from "@/modules/incidentes/components/PreventiveDetailTabs";
-import { PreventiveDocumentsSection } from "@/modules/incidentes/components/PreventiveDocumentsSection";
-import { PreventiveHistorySection } from "@/modules/incidentes/components/PreventiveHistorySection";
+import { PreventiveDocumentationTab } from "@/modules/incidentes/components/PreventiveDocumentationTab";
 import { PreventivePreStart } from "@/modules/incidentes/components/PreventivePreStart";
 import { SuspendMaintenanceModal } from "@/modules/incidentes/components/SuspendMaintenanceModal";
-import { UploadDocumentSheet } from "@/modules/incidentes/components/UploadDocumentSheet";
-import { PREVENTIVE_UPLOAD_ENABLED } from "@/modules/incidentes/constants/preventiveDocuments";
 import {
   getPreventiveStatusLabel,
   getPreventiveStatusPill,
 } from "@/modules/incidentes/constants/preventiveStatus";
 import { usePreventiveChecklist } from "@/modules/incidentes/hooks/usePreventiveChecklist";
-import { usePreventiveMaintenanceAttachments } from "@/modules/incidentes/hooks/usePreventiveMaintenanceAttachments";
-import { usePreventiveMaintenanceDocuments } from "@/modules/incidentes/hooks/usePreventiveMaintenanceDocuments";
-import { usePreventiveMaintenanceHistory } from "@/modules/incidentes/hooks/usePreventiveMaintenanceHistory";
 import {
   groupByEquipment,
   isGroupComplete,
 } from "@/modules/incidentes/utils/checklistGroups";
 import {
   completePreventiveMaintenance,
-  deletePreventiveMaintenanceDocument,
   getSuspensionReasons,
   openPreventiveMaintenance,
   savePreventiveChecklist,
   startPreventiveMaintenance,
   suspendPreventiveMaintenance,
-  uploadPreventiveMaintenanceDocument,
 } from "@/modules/incidentes/services/preventiveMaintenanceService";
 import type {
-  PreventiveMaintenanceAttachment,
   PreventiveMaintenanceDetail,
   SuspensionReason,
 } from "@/modules/incidentes/types/PreventiveMaintenance";
@@ -79,28 +67,6 @@ export const PreventiveMaintenanceDetailPage = () => {
   const [error, setError] = useState<string | null>(null);
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
   const [tab, setTab] = useState<PreventiveDetailTab>("checklist");
-  const [showUploadSheet, setShowUploadSheet] = useState(false);
-  const {
-    entries: historyEntries,
-    loading: loadingHistory,
-    error: historyError,
-  } = usePreventiveMaintenanceHistory(id, tab === "documents");
-  const {
-    documents,
-    loading: loadingDocuments,
-    error: documentsError,
-  } = usePreventiveMaintenanceDocuments(id, tab === "documents");
-  const {
-    documents: attachedDocuments,
-    loading: loadingAttachments,
-    error: attachmentsError,
-    replace: replaceAttachments,
-  } = usePreventiveMaintenanceAttachments(id, tab === "documents");
-  const [isUploading, setIsUploading] = useState(false);
-  const [uploadError, setUploadError] = useState<string | null>(null);
-  const [documentToDelete, setDocumentToDelete] =
-    useState<PreventiveMaintenanceAttachment | null>(null);
-  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   // En Asignación todavía no se inició: se enseña la pantalla previa y el
   // inicio queda en manos del técnico.
@@ -110,35 +76,6 @@ export const PreventiveMaintenanceDetailPage = () => {
   const showUploadFab =
     tab === "documents" && !loading && !error && canManageDocuments;
   const showExecution = tab === "checklist" && !isAssigned;
-
-  const handleDelete = async (attachment: PreventiveMaintenanceAttachment) => {
-    try {
-      setDocumentToDelete(null);
-      setDeletingId(attachment.id);
-
-      replaceAttachments(
-        await deletePreventiveMaintenanceDocument(id, attachment.id),
-      );
-    } catch {
-      setUploadError("No se pudo eliminar el documento");
-    } finally {
-      setDeletingId(null);
-    }
-  };
-
-  const handleUpload = async (file: File) => {
-    try {
-      setIsUploading(true);
-      setUploadError(null);
-
-      replaceAttachments(await uploadPreventiveMaintenanceDocument(id, file));
-      setShowUploadSheet(false);
-    } catch {
-      setUploadError("No se pudo adjuntar el documento");
-    } finally {
-      setIsUploading(false);
-    }
-  };
 
   // ── Inicio ──────────────────────────────────────────────────────────────────
   const [isStarting, setIsStarting] = useState(false);
@@ -446,39 +383,11 @@ export const PreventiveMaintenanceDetailPage = () => {
                 checklistLabel={isAssigned ? "Antes de empezar" : undefined}
               />
 
-              {tab === "documents" ? (
-                <>
-                  <AttachmentListSection
-                    icon={Paperclip}
-                    title="Documentos adjuntos"
-                    subtitle="Archivos que se adjuntaron a este mantenimiento."
-                    attachments={attachedDocuments}
-                    emptyMessage="Todavía no hay documentos adjuntos."
-                    loading={loadingAttachments}
-                    error={attachmentsError}
-                    hideWhenEmpty
-                    onDelete={
-                      canManageDocuments ? setDocumentToDelete : undefined
-                    }
-                    deletingId={deletingId}
-                  />
-
-                  <PreventiveDocumentsSection
-                    documents={documents}
-                    loading={loadingDocuments}
-                    error={documentsError}
-                  />
-
-                  <PreventiveHistorySection
-                    entries={historyEntries}
-                    loading={loadingHistory}
-                    error={historyError}
-                    onOpen={(historyId) =>
-                      navigate(`/preventive-maintenance/historial/${historyId}`)
-                    }
-                  />
-                </>
-              ) : null}
+              <PreventiveDocumentationTab
+                id={id}
+                active={tab === "documents"}
+                canManage={canManageDocuments}
+              />
 
               {tab === "checklist" && isAssigned ? (
                 <PreventivePreStart
@@ -612,49 +521,11 @@ export const PreventiveMaintenanceDetailPage = () => {
           ) : null}
         </div>
 
-        {/* Anclado al ancho de la app. Uno cerrado o sin iniciar no admite adjuntos */}
-        {showUploadFab ? (
-          <UploadFab
-            label="Subir informe o documento"
-            onClick={() => setShowUploadSheet(true)}
-          />
-        ) : null}
-
-        <UploadDocumentSheet
-          open={showUploadSheet}
-          enabled={PREVENTIVE_UPLOAD_ENABLED}
-          isUploading={isUploading}
-          onSelect={(file) => void handleUpload(file)}
-          onTooLarge={() =>
-            setUploadError("El documento supera el máximo de 10 MB")
-          }
-          onCancel={() => setShowUploadSheet(false)}
-        />
-
-        <ConfirmModal
-          open={documentToDelete !== null}
-          title="Eliminar documento"
-          message={`¿Seguro que deseas eliminar "${documentToDelete?.fileName ?? ""}"? Se quitará del mantenimiento.`}
-          onConfirm={() => {
-            if (documentToDelete) {
-              void handleDelete(documentToDelete);
-            }
-          }}
-          onCancel={() => setDocumentToDelete(null)}
-        />
-
         <ErrorModal
           open={startError !== null}
           title="No se pudo iniciar el mantenimiento"
           message={startError ?? ""}
           onClose={() => setStartError(null)}
-        />
-
-        <ErrorModal
-          open={uploadError !== null}
-          title="No se pudo completar la acción"
-          message={uploadError ?? ""}
-          onClose={() => setUploadError(null)}
         />
 
         <ConfirmModal

@@ -2,20 +2,24 @@ import {
   ArrowLeft,
   CalendarClock,
   CheckCircle2,
-  Lock,
-  PauseCircle,
-  PlayCircle,
+  Play,
+  UserPlus,
+  Users,
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { AppLayout } from "@/app/layout/AppLayout";
+import { WorkDatesCard } from "@/modules/incidentes/components/corrective/WorkDatesCard";
+import { PreventiveDocumentationTab } from "@/modules/incidentes/components/PreventiveDocumentationTab";
 import {
   getPreventiveStatusLabel,
   getPreventiveStatusPill,
 } from "@/modules/incidentes/constants/preventiveStatus";
-import { PreventiveAssignSheet } from "@/modules/supervisor-mantenimiento/components/PreventiveAssignSheet";
 import { MaintenanceEvidence } from "@/modules/supervisor-mantenimiento/components/MaintenanceEvidence";
 import { PlannedStartSheet } from "@/modules/supervisor-mantenimiento/components/PlannedStartSheet";
+import { PreventiveAssignSheet } from "@/modules/supervisor-mantenimiento/components/PreventiveAssignSheet";
+import { PreventiveSummaryCard } from "@/modules/supervisor-mantenimiento/components/PreventiveSummaryCard";
+import { SupervisedChecklistCard } from "@/modules/supervisor-mantenimiento/components/SupervisedChecklistCard";
 import {
   getApiErrorMessage,
   getMaintenanceDetail,
@@ -26,27 +30,26 @@ import type {
   MaintenanceEvidence as MaintenanceEvidenceItem,
   SupervisedMaintenance,
 } from "@/modules/supervisor-mantenimiento/types/SupervisedMaintenance";
+import {
+  getPreventiveActions,
+  getPreventiveNotice,
+} from "@/modules/supervisor-mantenimiento/utils/preventiveDetailRules";
+import { ActionNotice } from "@/shared/components/ActionNotice";
+import { DetailTabs } from "@/shared/components/DetailTabs";
+import { NotesLogCard } from "@/shared/components/NotesLogCard";
 
-import { formatDayMonthYearTime } from "@/shared/utils/dateUtils";
-import { withoutCode } from "@/shared/utils/locationLabel";
-
-const formatDateTime = (value: string | null) =>
-  formatDayMonthYearTime(value, "—");
-
-type RowProps = { label: string; value: string | null; highlight?: string };
-
-const InfoRow = ({ label, value, highlight }: RowProps) => (
-  <div className="flex items-start justify-between gap-4 rounded-xl bg-slate-50 p-3">
-    <span className="text-sm text-slate-500">{label}</span>
-    <span
-      className={`text-right text-sm font-medium ${highlight ?? "text-slate-900"}`}
-    >
-      {value ?? "—"}
-    </span>
-  </div>
-);
-
+type Tab = "work" | "documentation";
 type Modal = "assign" | "reassign" | "planned-start" | null;
+
+const TABS: { value: Tab; label: string }[] = [
+  { value: "work", label: "Trabajo" },
+  { value: "documentation", label: "Documentación" },
+];
+
+const primaryButton =
+  "flex min-h-[52px] w-full items-center justify-center gap-2 rounded-2xl bg-brand px-4 text-[15px] font-semibold text-white shadow-sm transition hover:bg-brand-hover focus:outline-none focus-visible:ring-4 focus-visible:ring-brand/30 disabled:opacity-60";
+const secondaryButton =
+  "flex min-h-[52px] w-full items-center justify-center gap-2 rounded-2xl border border-slate-300 bg-white px-4 text-[15px] font-semibold text-slate-700 transition hover:bg-slate-50 focus:outline-none focus-visible:ring-4 focus-visible:ring-slate-900/10";
 
 /** Detalle del preventivo para el supervisor; el correctivo tiene su propia página. */
 export const PreventiveSupervisorDetailPage = () => {
@@ -59,6 +62,7 @@ export const PreventiveSupervisorDetailPage = () => {
   );
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [tab, setTab] = useState<Tab>("work");
   const [modal, setModal] = useState<Modal>(null);
   const [banner, setBanner] = useState<string | null>(null);
   const [evidence, setEvidence] = useState<MaintenanceEvidenceItem[]>([]);
@@ -114,264 +118,186 @@ export const PreventiveSupervisorDetailPage = () => {
   }, [id, maintenanceKind]);
 
   const applyUpdate = (updated: SupervisedMaintenance, message: string) => {
-    setMaintenance(updated);
+    // Las acciones no devuelven la lista de operación: se conserva la leída
+    setMaintenance((current) => ({
+      ...updated,
+      checklist: updated.checklist ?? current?.checklist,
+    }));
     setModal(null);
     setBanner(message);
+    window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
-  const code = maintenance?.statusCode ?? "";
-  const badge = getPreventiveStatusPill(code);
-  const statusLabel = maintenance
-    ? getPreventiveStatusLabel(maintenance.statusCode, maintenance.status)
-    : "";
+  const resume = async () => {
+    if (!maintenance || resuming) return;
 
-  // Asignar avanza Planificación → Aceptación; la fecha solo se fija después
-  const canAssign = maintenance !== null && code === "Planning";
+    try {
+      setResuming(true);
+      const response = await resumePreventive(maintenance.id);
+      applyUpdate(response.data, "Mantenimiento reanudado.");
+    } catch (err) {
+      setError(getApiErrorMessage(err, "No se pudo reanudar el mantenimiento"));
+    } finally {
+      setResuming(false);
+    }
+  };
 
-  /** Reasignar cambia la persona sin mover el flujo, una vez despachado. */
-  const canReassign =
-    maintenance !== null &&
-    Boolean(maintenance.assignee) &&
-    !maintenance.isClosed &&
-    ["Acceptance", "Execution", "Suspension"].includes(code);
-
-  /** `PM04-Suspension` solo ofrece reanudar o cambiar de responsable. */
-  const canResume = code === "Suspension";
-
-  /** `ExpExecStartDate` solo es escribible en PM02. */
-  const canPlanStart =
-    maintenance !== null && !maintenance.isClosed && code === "Acceptance";
+  const actions = maintenance ? getPreventiveActions(maintenance) : null;
+  const notice = maintenance ? getPreventiveNotice(maintenance) : null;
 
   return (
     <AppLayout className="bg-[#f1f1f2]">
       <main className="min-h-screen bg-[#f1f1f2]">
-        <header className="sticky top-0 z-10 border-b border-slate-200 bg-white/95 px-4 py-4 backdrop-blur">
+        <header className="sticky top-0 z-10 border-b border-slate-200 bg-white/95 px-4 py-3 backdrop-blur">
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-3">
               <button
                 type="button"
                 onClick={() => navigate("/supervisor-mantenimiento")}
-                className="flex h-10 w-10 items-center justify-center rounded-full bg-slate-100 text-slate-700 transition hover:bg-slate-200"
+                aria-label="Volver"
+                className="flex h-11 w-11 items-center justify-center rounded-full bg-slate-100 text-slate-700 transition hover:bg-slate-200"
               >
                 <ArrowLeft className="h-5 w-5" />
               </button>
               <div>
-                <p className="text-xs font-semibold uppercase tracking-[0.24em] text-slate-400">
-                  Preventivo
-                </p>
-                <h1 className="text-base font-semibold text-slate-900">
+                <p className="text-sm font-medium text-slate-600">Preventivo</p>
+                <h1 className="text-lg font-bold text-slate-900">
                   {maintenance?.number ?? "Detalle"}
                 </h1>
               </div>
             </div>
 
-            {maintenance ? <span className={badge}>{statusLabel}</span> : null}
+            {maintenance ? (
+              <span className={getPreventiveStatusPill(maintenance.statusCode)}>
+                {getPreventiveStatusLabel(
+                  maintenance.statusCode,
+                  maintenance.status,
+                )}
+              </span>
+            ) : null}
           </div>
         </header>
 
-        <div className="space-y-5 px-4 py-5 pb-28">
-          {loading ? (
-            <div className="rounded-2xl bg-white p-4 text-sm text-slate-500 shadow-sm">
+        <div
+          className={`space-y-5 px-4 py-5 ${tab === "documentation" ? "pb-28" : ""}`}
+        >
+          {loading && !maintenance ? (
+            <section className="rounded-3xl bg-white p-5 text-sm text-slate-600 shadow-sm">
               Cargando mantenimiento...
-            </div>
+            </section>
           ) : null}
 
-          {!loading && error ? (
-            <div className="rounded-2xl bg-red-50 p-4 text-sm text-red-600 shadow-sm">
+          {error ? (
+            <section
+              role="alert"
+              className="rounded-3xl bg-red-50 p-4 text-sm text-red-700"
+            >
               {error}
-            </div>
+            </section>
           ) : null}
 
           {banner ? (
-            <div className="flex items-start gap-3 rounded-2xl bg-emerald-50 p-4 text-sm text-emerald-700">
-              <CheckCircle2 className="h-5 w-5 shrink-0" />
+            <section
+              role="status"
+              className="flex items-start gap-3 rounded-3xl bg-emerald-50 p-4 text-sm text-emerald-800"
+            >
+              <CheckCircle2 className="h-5 w-5 shrink-0" aria-hidden />
               <p>{banner}</p>
-            </div>
+            </section>
           ) : null}
 
-          {maintenance ? (
+          {maintenance && actions ? (
             <>
-              {canResume ? (
-                <section className="rounded-3xl bg-white p-5 shadow-sm">
-                  <div className="flex items-center gap-2">
-                    <PauseCircle className="h-5 w-5 text-slate-400" />
-                    <h2 className="text-sm font-bold text-slate-900">
-                      Mantenimiento suspendido
-                    </h2>
-                  </div>
-                  <p className="mt-2 text-sm text-slate-500">
-                    {maintenance.suspensionReason
-                      ? `Se suspendió por: ${maintenance.suspensionReason}.`
-                      : "Está detenido a la espera de poder continuar."}{" "}
-                    Al reanudarlo vuelve a ejecución y{" "}
-                    {maintenance.assignee?.name ?? "el responsable"} puede
-                    retomar el checklist donde lo dejó.
-                  </p>
+              {notice ? <ActionNotice {...notice} /> : null}
 
-                  <button
-                    type="button"
-                    disabled={resuming}
-                    onClick={async () => {
-                      if (resuming) return;
+              <PreventiveSummaryCard maintenance={maintenance} />
 
-                      try {
-                        setResuming(true);
-                        const response = await resumePreventive(maintenance.id);
-                        applyUpdate(response.data, "Mantenimiento reanudado.");
-                      } catch (err) {
-                        setError(
-                          getApiErrorMessage(
-                            err,
-                            "No se pudo reanudar el mantenimiento",
-                          ),
-                        );
-                      } finally {
-                        setResuming(false);
-                      }
-                    }}
-                    className="mt-4 flex w-full items-center justify-center gap-2 rounded-2xl bg-brand px-4 py-4 text-sm font-semibold text-white transition hover:bg-brand-hover disabled:cursor-not-allowed disabled:bg-slate-300"
-                  >
-                    <PlayCircle className="h-4 w-4" />
-                    {resuming ? "Reanudando..." : "Reanudar tarea"}
-                  </button>
-                </section>
-              ) : null}
+              <DetailTabs
+                label="Secciones del preventivo"
+                tabs={TABS}
+                value={tab}
+                onChange={setTab}
+              />
 
-              <section className="rounded-3xl bg-white p-5 shadow-sm">
-                <h2 className="mb-3 text-sm font-bold text-slate-900">
-                  Datos del mantenimiento
-                </h2>
-                <div className="space-y-2">
-                  <InfoRow label="Número" value={maintenance.number} />
-                  <InfoRow label="Descripción" value={maintenance.subject} />
-                  <InfoRow
-                    label="Ubicación"
-                    value={withoutCode(maintenance.site)}
+              {tab === "work" ? (
+                <>
+                  <WorkDatesCard
+                    plannedStart={maintenance.plannedStart}
+                    execStartDate={maintenance.execStartDate}
+                    execEndDate={maintenance.execEndDate}
                   />
-                </div>
-              </section>
-
-              <section className="rounded-3xl bg-white p-5 shadow-sm">
-                <h2 className="mb-3 text-sm font-bold text-slate-900">
-                  Programación
-                </h2>
-                <div className="space-y-2">
-                  <InfoRow
-                    label="Apertura"
-                    value={formatDateTime(maintenance.openingDate)}
-                  />
-                  <InfoRow
-                    label="Inicio previsto"
-                    value={
-                      maintenance.plannedStart
-                        ? formatDateTime(maintenance.plannedStart)
-                        : "Sin planificar"
-                    }
-                    highlight={
-                      maintenance.plannedStart ? undefined : "text-slate-400"
+                  {evidenceLoading || evidence.length > 0 ? (
+                    <MaintenanceEvidence
+                      images={evidence}
+                      loading={evidenceLoading}
+                    />
+                  ) : null}
+                  <SupervisedChecklistCard items={maintenance.checklist ?? []} />
+                  <NotesLogCard
+                    entries={maintenance.log}
+                    emptyMessage={
+                      actions.canAssign
+                        ? "Aún no hay notas. Puedes dejar una al asignar el mantenimiento."
+                        : undefined
                     }
                   />
-                  <InfoRow
-                    label="Inicio real de ejecución"
-                    value={
-                      maintenance.execStartDate
-                        ? formatDateTime(maintenance.execStartDate)
-                        : "Sin iniciar"
-                    }
-                    highlight={
-                      maintenance.execStartDate ? undefined : "text-amber-700"
-                    }
-                  />
-                  <InfoRow
-                    label="Fin de ejecución"
-                    value={
-                      maintenance.execEndDate
-                        ? formatDateTime(maintenance.execEndDate)
-                        : "—"
-                    }
-                  />
-                </div>
 
-                {canPlanStart ? (
-                  <button
-                    type="button"
-                    onClick={() => setModal("planned-start")}
-                    className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl border border-slate-200 px-4 py-3 text-sm font-semibold text-slate-700 transition hover:bg-slate-50"
-                  >
-                    <CalendarClock className="h-4 w-4" />
-                    {maintenance.plannedStart
-                      ? "Editar inicio previsto"
-                      : "Planificar inicio de ejecución"}
-                  </button>
-                ) : null}
-
-                {/* Fuera del paso de asignación openMAINT bloquea el campo, así
-                    que se explica en vez de ofrecer un botón que fallaría. */}
-                {!canPlanStart && !maintenance.isClosed ? (
-                  <p className="mt-3 flex items-start gap-2 rounded-xl bg-slate-50 p-3 text-xs text-slate-500">
-                    <Lock className="h-4 w-4 shrink-0" />
-                    El inicio previsto solo se puede fijar mientras el
-                    mantenimiento está en asignación (tras planificarlo) .
-                  </p>
-                ) : null}
-              </section>
-
-              {evidenceLoading || evidence.length > 0 ? (
-                <MaintenanceEvidence
-                  images={evidence}
-                  loading={evidenceLoading}
-                />
-              ) : null}
-
-              <section className="rounded-3xl bg-white p-5 shadow-sm">
-                <h2 className="mb-3 text-sm font-bold text-slate-900">
-                  Responsable y equipo
-                </h2>
-                <div className="space-y-2">
-                  <InfoRow
-                    label="Equipo de trabajo"
-                    value={maintenance.team?.name ?? "Sin equipo"}
-                    highlight={maintenance.team ? undefined : "text-amber-700"}
-                  />
-                  <InfoRow
-                    label="Responsable"
-                    value={maintenance.assignee?.name ?? "Sin responsable"}
-                    highlight={
-                      maintenance.assignee ? undefined : "text-amber-700"
-                    }
-                  />
-                </div>
-
-                <p className="mt-3 flex items-start gap-2 rounded-xl bg-slate-50 p-3 text-xs text-slate-500">
-                  <Lock className="h-4 w-4 shrink-0" />
-                  En preventivos el equipo lo define el plan de mantenimiento:
-                  solo se puede cambiar la persona.
-                </p>
-
-                <div className="mt-4 space-y-3">
-                  {canAssign ? (
-                    <div>
+                  <div className="space-y-3 pt-1">
+                    {actions.canAssign ? (
                       <button
                         type="button"
                         onClick={() => setModal("assign")}
-                        className="w-full rounded-2xl bg-brand px-4 py-4 text-sm font-semibold text-white transition hover:bg-brand-hover"
+                        className={primaryButton}
                       >
+                        <UserPlus className="h-4 w-4" aria-hidden />
                         Asignar responsable
                       </button>
-                    </div>
-                  ) : null}
+                    ) : null}
 
-                  {canReassign ? (
-                    <button
-                      type="button"
-                      onClick={() => setModal("reassign")}
-                      className="w-full rounded-2xl bg-brand px-4 py-4 text-sm font-semibold text-white transition hover:bg-brand-hover"
-                    >
-                      Reasignar responsable
-                    </button>
-                  ) : null}
-                </div>
-              </section>
+                    {actions.canResume ? (
+                      <button
+                        type="button"
+                        onClick={() => void resume()}
+                        disabled={resuming}
+                        className={primaryButton}
+                      >
+                        <Play className="h-4 w-4" aria-hidden />
+                        {resuming ? "Reanudando..." : "Reanudar mantenimiento"}
+                      </button>
+                    ) : null}
+
+                    {actions.canPlanStart ? (
+                      <button
+                        type="button"
+                        onClick={() => setModal("planned-start")}
+                        className={secondaryButton}
+                      >
+                        <CalendarClock className="h-4 w-4" aria-hidden />
+                        {maintenance.plannedStart
+                          ? "Cambiar inicio previsto"
+                          : "Planificar inicio"}
+                      </button>
+                    ) : null}
+
+                    {actions.canReassign ? (
+                      <button
+                        type="button"
+                        onClick={() => setModal("reassign")}
+                        className={secondaryButton}
+                      >
+                        <Users className="h-4 w-4" aria-hidden />
+                        Reasignar responsable
+                      </button>
+                    ) : null}
+                  </div>
+                </>
+              ) : null}
+
+              <PreventiveDocumentationTab
+                id={id}
+                active={tab === "documentation"}
+                canManage={!maintenance.isClosed}
+              />
             </>
           ) : null}
         </div>
