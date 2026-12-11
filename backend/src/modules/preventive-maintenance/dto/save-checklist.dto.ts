@@ -1,9 +1,10 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
   ArrayNotEmpty,
   IsArray,
   IsInt,
+  IsOptional,
   IsString,
   Min,
   ValidateNested,
@@ -18,6 +19,18 @@ export class ChecklistAnswerDto {
   @IsInt()
   @Min(1)
   taskDefId: number;
+
+  @ApiPropertyOptional({
+    description:
+      'Equipo (CI) de la fila. En un plan sobre un grupo de equipos cada ' +
+      'actividad se repite por equipo; sin él, la respuesta vale para todos.',
+    example: 4804473,
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  ci?: number | null;
 
   @ApiProperty({
     description:

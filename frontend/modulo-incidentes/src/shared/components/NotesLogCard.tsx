@@ -27,6 +27,11 @@ const STEP_LABELS: Record<string, string> = {
   CM03: "Ejecución",
   CM05: "Revisión de mantenimiento",
   CM07: "Gestión",
+  // Preventivo: el supervisor asigna desde PM01 y fija el inicio en PM02
+  PM01: "Asignación",
+  PM02: "Programación",
+  PM03: "Ejecución",
+  PM04: "Suspensión",
 };
 
 const ROLE_LABELS: Record<string, string> = {

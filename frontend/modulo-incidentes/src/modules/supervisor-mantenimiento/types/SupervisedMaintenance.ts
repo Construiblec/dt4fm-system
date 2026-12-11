@@ -27,8 +27,10 @@ export type SupervisedMaintenance = {
   area?: string | null;
   /** Quien reportó; huésped, visitante e IoT con su nombre real. Solo correctivos */
   reporter?: { name: string; kind: ReporterKind } | null;
-  /** Equipo intervenido. Solo correctivos */
+  /** Equipo intervenido; en preventivos, el grupo de equipos si el plan lo tiene */
   asset?: MaintenanceRef | null;
+  /** Plan del que se generó. Solo preventivos */
+  plan?: MaintenanceRef | null;
   /** Solo correctivos; vacía en los reportes del portal del huésped */
   category?: MaintenanceRef | null;
   /** También es el título (`subject`), salvo con «Otro» */
@@ -53,8 +55,21 @@ export type SupervisedMaintenance = {
   suspensionReason?: string | null;
   /** Lo que escribió quien reportó la novedad. Solo correctivos. */
   reportNotes?: string | null;
-  /** Notas posteriores a la apertura, en orden cronológico. Solo correctivos. */
+  /** Notas de la bitácora en orden cronológico; en correctivos, sin el reporte. */
   log?: LogEntry[];
+  /** Lista de operación en solo lectura. Solo en el detalle de un preventivo; `null` si no se pudo leer */
+  checklist?: SupervisedChecklistItem[] | null;
+};
+
+export type SupervisedChecklistItem = {
+  order: number;
+  label: string;
+  /** Ya legible: en los desplegables, la etiqueta de la opción */
+  value: string | number | null;
+  isResolved: boolean;
+  equipment: string | null;
+  /** Equipo de la fila: un plan sobre un grupo repite cada actividad por equipo */
+  ci: number | null;
 };
 
 export type Assignee = {

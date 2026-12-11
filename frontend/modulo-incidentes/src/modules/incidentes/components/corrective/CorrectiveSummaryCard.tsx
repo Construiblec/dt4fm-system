@@ -33,12 +33,14 @@ type Props = {
   extra?: SummaryExtraRow | null;
 };
 
-const Row = ({
+/** Fila con icono de la tarjeta resumen; el preventivo arma la suya con ella. */
+export const SummaryRow = ({
   icon: Icon,
   label,
   value,
   accent = false,
-}: SummaryExtraRow & { accent?: boolean }) => (
+  warn = false,
+}: SummaryExtraRow & { accent?: boolean; warn?: boolean }) => (
   <div className="flex items-start gap-3">
     <Icon
       className={`mt-0.5 h-5 w-5 shrink-0 ${accent ? "text-brand" : "text-slate-500"}`}
@@ -46,10 +48,16 @@ const Row = ({
     />
     <div className="min-w-0">
       <p className="text-xs font-medium text-slate-600">{label}</p>
-      <p className="text-[15px] font-semibold text-slate-900">{value}</p>
+      <p
+        className={`text-[15px] font-semibold ${warn ? "text-amber-700" : "text-slate-900"}`}
+      >
+        {value}
+      </p>
     </div>
   </div>
 );
+
+const Row = SummaryRow;
 
 /** Lo más importante del correctivo, justo debajo del aviso. */
 export const CorrectiveSummaryCard = ({

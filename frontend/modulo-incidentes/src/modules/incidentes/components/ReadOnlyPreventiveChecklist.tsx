@@ -1,4 +1,5 @@
 import { ClipboardList } from "lucide-react";
+import { checklistRowKey } from "@/modules/incidentes/utils/checklistGroups";
 import type { PreventiveChecklistItem } from "@/modules/incidentes/types/PreventiveChecklist";
 import { formatChecklistOutcome } from "@/modules/incidentes/utils/checklistOutcome";
 import { stripLeadingCode } from "@/modules/incidentes/utils/equipmentLabel";
@@ -57,7 +58,7 @@ export const ReadOnlyPreventiveChecklist = ({ items }: Props) => {
 
           return (
             <div
-              key={item.taskDefId}
+              key={checklistRowKey(item)}
               className="rounded-2xl bg-slate-50 px-4 py-3"
             >
               <p className="text-xs text-slate-500">

@@ -24,11 +24,14 @@ export type PreventiveChecklistItem = {
   isResolved: boolean;
   /** Equipo concreto sobre el que se ejecuta la actividad */
   equipment: string | null;
+  /** Id de ese equipo: un plan sobre un grupo repite cada actividad por equipo */
+  ci: number | null;
   /** Solo en los tipos con desplegable */
   options?: ChecklistOption[];
 };
 
 export type ChecklistAnswer = {
   taskDefId: number;
+  ci: number | null;
   value: string;
 };

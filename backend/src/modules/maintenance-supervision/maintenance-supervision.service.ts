@@ -37,6 +37,10 @@ import {
   PreventiveMaintenanceOpenmaintService,
 } from '../preventive-maintenance/preventive-maintenance.openmaint.service';
 import {
+  PreventiveChecklistService,
+  resolveChecklistValue,
+} from '../preventive-maintenance/preventive-checklist.service';
+import {
   CM_ACTIONS,
   CM_ASSIGNEE_WRITABLE_STATUS,
   CM_OPEN_STATUS_IDS,
@@ -81,8 +85,10 @@ export type SupervisedMaintenance = {
   area?: string | null;
   /** Quien reportó; huésped, visitante e IoT con su nombre real. Solo correctivos */
   reporter?: CorrectiveReporter | null;
-  /** Equipo intervenido. Solo correctivos */
+  /** Equipo intervenido; en preventivos, el grupo de equipos si el plan lo tiene */
   asset?: { id: number; name: string } | null;
+  /** Plan del que se generó. Solo preventivos */
+  plan?: { id: number; name: string } | null;
   /** Solo correctivos; la subcategoría es también el título (`subject`). */
   category?: { id: number; name: string } | null;
   subcategory?: { id: number; name: string; isOther: boolean } | null;
@@ -115,8 +121,21 @@ export type SupervisedMaintenance = {
    * bitácora. Solo correctivos.
    */
   reportNotes?: string | null;
-  /** Notas posteriores a la apertura, en orden cronológico. Solo correctivos. */
+  /** Notas de la bitácora en orden cronológico; en correctivos, sin el reporte. */
   log?: RegisterLogEntry[];
+  /** Lista de operación en solo lectura. Solo en el detalle de un preventivo; `null` si no se pudo leer */
+  checklist?: SupervisedChecklistItem[] | null;
+};
+
+export type SupervisedChecklistItem = {
+  order: number;
+  label: string;
+  /** Ya legible: en los desplegables, la etiqueta de la opción */
+  value: string | number | null;
+  isResolved: boolean;
+  equipment: string | null;
+  /** Equipo de la fila: un plan sobre un grupo repite cada actividad por equipo */
+  ci: number | null;
 };
 
 export type Assignee = {
@@ -161,6 +180,7 @@ export class MaintenanceSupervisionService {
     private readonly equipment: EquipmentOpenmaintService,
     private readonly categories: MaintCategoryCatalogService,
     private readonly testData: TestDataVisibilityService,
+    private readonly checklist: PreventiveChecklistService,
   ) {}
 
   // ── Listados ───────────────────────────────────────────────────────────────
@@ -281,7 +301,37 @@ export class MaintenanceSupervisionService {
 
     const card = await this.fetchPreventive(sessionId, id);
     await this.assertVisible(sessionId, card.Site);
-    return { success: true, data: this.toPreventive(card) };
+    return {
+      success: true,
+      data: {
+        ...this.toPreventive(card),
+        checklist: await this.readChecklist(sessionId, id),
+      },
+    };
+  }
+
+  /** La lista de operación es complementaria: si falla, el detalle sale sin ella. */
+  private async readChecklist(
+    sessionId: string,
+    id: number,
+  ): Promise<SupervisedChecklistItem[] | null> {
+    try {
+      const items = await this.checklist.getChecklist(sessionId, id);
+
+      return items.map((item) => ({
+        order: item.order,
+        label: item.label,
+        value: resolveChecklistValue(item).value,
+        isResolved: item.isResolved,
+        equipment: item.equipment,
+        ci: item.ci,
+      }));
+    } catch (error) {
+      this.logger.warn(
+        `No se pudo leer el checklist del preventivo ${id} — ${describeError(error)}`,
+      );
+      return null;
+    }
   }
 
   /**
@@ -1160,6 +1210,11 @@ export class MaintenanceSupervisionService {
         null,
       isClosed,
       site: card._Site_description ?? null,
+      asset:
+        card.CISubset != null
+          ? this.toRef(card.CISubset, card._CISubset_description)
+          : this.toRef(card.CI, card._CI_description),
+      plan: this.toRef(card.PrevMaintConfig, card._PrevMaintConfig_description),
       assignee: this.toRef(card.Assignee, card._Assignee_description),
       team: this.toRef(card.Team, card._Team_description),
       // El atributo existe en PreventiveMaint pero está siempre nulo; se mapea
@@ -1177,6 +1232,12 @@ export class MaintenanceSupervisionService {
         card._SuspensionReason_description_translation ??
         card._SuspensionReason_description ??
         null,
+      // En preventivos la primera nota es un paso más, no un reporte
+      log: extractRegisterLog(
+        card.Register ?? card._Register_html ?? null,
+        code,
+        true,
+      ),
     };
   }
 

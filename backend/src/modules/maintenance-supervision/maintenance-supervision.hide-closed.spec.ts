@@ -54,6 +54,7 @@ describe('MaintenanceSupervisionService hideClosed', () => {
       {} as never,
       {} as never,
       createTestDataVisibilityMock() as never,
+      {} as never,
     );
   });
 

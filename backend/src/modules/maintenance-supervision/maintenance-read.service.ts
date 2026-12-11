@@ -18,8 +18,8 @@ import { OpenmaintService } from '../../integrations/openmaint/openmaint.service
 import { TestDataVisibilityService } from '../../integrations/openmaint/test-data-visibility.service';
 import { CleaningTasksSessionService } from '../cleaning-tasks/cleaning-tasks.session.service';
 import {
-  PreventiveChecklistItem,
   PreventiveChecklistService,
+  resolveChecklistValue,
 } from '../preventive-maintenance/preventive-checklist.service';
 import { CorrectiveFlow } from './flows/corrective-flow';
 import type { MaintenanceFlow } from './flows/maintenance-flow.types';
@@ -382,7 +382,7 @@ export class MaintenanceReadService implements MaintenanceReadContract {
 
       let failed = false;
       const projected = items.map((item) => {
-        const { value, unresolved } = this.checklistValue(item);
+        const { value, unresolved } = resolveChecklistValue(item);
         failed ||= unresolved;
         return {
           order: item.order,
@@ -408,26 +408,6 @@ export class MaintenanceReadService implements MaintenanceReadContract {
       );
       return { value: null, failed: true };
     }
-  }
-
-  /**
-   * En los desplegables el resultado es un id: se entrega su etiqueta. Sin la
-   * opción (el lookup falló) no se expone el id crudo: `null` y se avisa.
-   */
-  private checklistValue(item: PreventiveChecklistItem): {
-    value: string | number | null;
-    unresolved: boolean;
-  } {
-    if (!item.options) return { value: item.value, unresolved: false };
-    if (item.value === null || item.value === '') {
-      return { value: null, unresolved: false };
-    }
-    const option = item.options.find(
-      (candidate) => candidate.id === String(item.value),
-    );
-    return option
-      ? { value: option.label, unresolved: false }
-      : { value: null, unresolved: true };
   }
 
   private async readEmployees(
