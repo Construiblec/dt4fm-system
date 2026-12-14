@@ -243,8 +243,9 @@ export const PlansPage = () => {
         )}
         {plans.data?.meta.activePlans ? (
           <p className="border-t border-slate-100 px-5 py-3 text-sm text-slate-500">
-            Otros {plans.data.meta.activePlans} planes de este edificio crean
-            sus órdenes de forma automática y no se gestionan desde aquí.
+            {plans.data.meta.activePlans === 1
+              ? "Otro plan de este edificio crea sus órdenes de forma automática y no se gestiona desde aquí."
+              : `Otros ${plans.data.meta.activePlans} planes de este edificio crean sus órdenes de forma automática y no se gestionan desde aquí.`}
           </p>
         ) : null}
       </Card>

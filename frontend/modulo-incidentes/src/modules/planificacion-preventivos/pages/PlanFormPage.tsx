@@ -17,9 +17,10 @@ import {
   Segmented,
   Skeleton,
 } from "@/modules/coordinador/components/ui";
-import { cx, inputClass } from "@/modules/coordinador/components/uiUtils";
+import { inputClass } from "@/modules/coordinador/components/uiUtils";
 import { todayYmd } from "@/modules/coordinador/domain/dates";
 import { getApiErrorMessage } from "@/modules/supervisor-mantenimiento/services/maintenanceSupervisionService";
+import { DateField } from "@/shared/components/DateField";
 import { formatDayMonthYear } from "@/shared/utils/dateUtils";
 import {
   PLANNING_KEY,
@@ -503,12 +504,11 @@ const PlanForm = ({
                   htmlFor="plan-end"
                   hint="Con preventivos ya creados, solo se puede alargar. Vacía, el plan no termina."
                 >
-                  <input
+                  <DateField
                     id="plan-end"
-                    type="date"
                     value={endDate}
-                    onChange={(e) => setEndDate(e.target.value)}
-                    className={cx(inputClass(), "max-w-xs")}
+                    onChange={setEndDate}
+                    className="max-w-xs"
                   />
                 </Field>
               </div>
@@ -525,24 +525,12 @@ const PlanForm = ({
                 />
                 <div className="grid gap-4 sm:grid-cols-3">
                   <Field label="Desde" htmlFor="plan-from" required>
-                    <input
-                      id="plan-from"
-                      type="date"
-                      value={from}
-                      onChange={(e) => setFrom(e.target.value)}
-                      className={inputClass()}
-                    />
+                    <DateField id="plan-from" value={from} onChange={setFrom} />
                   </Field>
                   {mode === "range" ? (
                     <>
                       <Field label="Hasta" htmlFor="plan-to" required>
-                        <input
-                          id="plan-to"
-                          type="date"
-                          value={to}
-                          onChange={(e) => setTo(e.target.value)}
-                          className={inputClass()}
-                        />
+                        <DateField id="plan-to" value={to} onChange={setTo} />
                       </Field>
                       <Field label="Veces" htmlFor="plan-times" required>
                         <input

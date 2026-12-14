@@ -162,16 +162,28 @@ const TARGET_LABELS: Record<PreventiveTargetType, string> = {
 /** Mediodía en Ecuador, que no cambia de hora: la fecha local sobrevive al guardarse en UTC. */
 const atLocalNoon = (date: LocalDate) => `${date}T12:00:00-05:00`;
 
+/** Sin `kind`, la actividad conserva su tipo (`currentType`): fecha, hora, lista… */
 const activityBody = (
   checklistId: number,
   activity: ActivityDto,
   index: number,
+  currentType?: number | null,
 ) => ({
   PrevMaintDef: checklistId,
   Description: activity.name,
   ExecOrder: index + 1,
-  Type: ACTIVITY_TYPES.find((type) => type.kind === activity.kind)?.typeId,
+  Type: activity.kind
+    ? ACTIVITY_TYPES.find((type) => type.kind === activity.kind)?.typeId
+    : currentType,
 });
+
+const requireKinds = (activities: ActivityDto[]) => {
+  if (activities.some((activity) => !activity.kind)) {
+    throw new BadRequestException(
+      'Elige el tipo de respuesta de cada actividad nueva',
+    );
+  }
+};
 
 /** Lecturas de la planificación de preventivos por activo o espacio. */
 @Injectable()
@@ -682,6 +694,7 @@ export class PreventivePlanningService {
 
   /** Crea el checklist y sus actividades; si algo falla, deshace lo creado. */
   async createChecklist(sessionId: string, dto: CreateChecklistDto) {
+    requireKinds(dto.activities);
     const reason = 'No se pudo crear el checklist';
     const created: CardRef[] = [];
 
@@ -740,6 +753,7 @@ export class PreventivePlanningService {
         )
       : [];
     const byId = new Map(existing.map((activity) => [activity._id, activity]));
+    requireKinds((dto.activities ?? []).filter((a) => a.id === undefined));
     const keptIds = (dto.activities ?? [])
       .map((activity) => activity.id)
       .filter((activityId): activityId is number => activityId !== undefined);
@@ -766,9 +780,9 @@ export class PreventivePlanningService {
     }
 
     for (const [index, activity] of (dto.activities ?? []).entries()) {
-      const body = activityBody(id, activity, index);
       const current =
         activity.id === undefined ? undefined : byId.get(activity.id);
+      const body = activityBody(id, activity, index, current?.Type);
       if (!current) {
         await this.call(
           () => this.gateway.createCard(sessionId, PREV_MAINT_TASK_CLASS, body),

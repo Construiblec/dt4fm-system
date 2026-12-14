@@ -4,6 +4,7 @@ import {
   countOf,
   endsIn,
   frequencyText,
+  kindLabel,
   progressText,
   scheduleText,
   targetDetail,
@@ -43,6 +44,12 @@ describe("labels", () => {
     expect(scheduleText({ periodCount: null, endDate: null })).toBe(
       "Sin fecha de fin",
     );
+  });
+
+  it("nombra también los tipos de actividad que la app no crea", () => {
+    expect(kindLabel("posneg")).toBe("Correcto / Incorrecto");
+    expect(kindLabel("date")).toBe("Fecha");
+    expect(kindLabel(null)).toBe("Otro tipo");
   });
 
   it("singular y plural de lo que atiende", () => {

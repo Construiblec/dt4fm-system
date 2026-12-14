@@ -23,9 +23,19 @@ import {
 } from "../hooks/usePlanning";
 import { createChecklist, updateChecklist } from "../services/planningService";
 import type { ActivityKind, ChecklistDetail } from "../types";
-import { ACTIVITY_KINDS } from "../utils/labels";
+import { ACTIVITY_KINDS, kindLabel } from "../utils/labels";
 
-type Row = { key: number; id?: number; name: string; kind: ActivityKind | "" };
+/** `fixed`: el tipo actual, que la app no crea; con `kind` vacío se conserva. */
+type Row = {
+  key: number;
+  id?: number;
+  name: string;
+  kind: ActivityKind | "";
+  fixed?: string;
+};
+
+const isCreatable = (kind: string | null): kind is ActivityKind =>
+  kind !== null && kind in ACTIVITY_KINDS;
 
 let nextKey = 0;
 const row = (over: Partial<Row> = {}): Row => ({
@@ -49,7 +59,14 @@ const ChecklistEditor = ({
   const [rows, setRows] = useState<Row[]>(() =>
     initial
       ? initial.activities.map((a) =>
-          row({ id: a.id, name: a.name, kind: a.kind ?? "" }),
+          isCreatable(a.kind)
+            ? row({ id: a.id, name: a.name, kind: a.kind })
+            : row({
+                id: a.id,
+                name: a.name,
+                kind: "",
+                fixed: kindLabel(a.kind),
+              }),
         )
       : [row()],
   );
@@ -60,7 +77,7 @@ const ChecklistEditor = ({
   const invalid =
     !name.trim() ||
     rows.length === 0 ||
-    rows.some((r) => !r.name.trim() || !r.kind);
+    rows.some((r) => !r.name.trim() || (!r.kind && !r.fixed));
 
   const update = (key: number, patch: Partial<Row>) =>
     setRows((list) =>
@@ -84,7 +101,7 @@ const ChecklistEditor = ({
       activities: rows.map((r) => ({
         ...(r.id ? { id: r.id } : {}),
         name: r.name.trim(),
-        kind: r.kind as ActivityKind,
+        ...(r.kind ? { kind: r.kind } : {}),
       })),
     };
     try {
@@ -145,9 +162,13 @@ const ChecklistEditor = ({
                 onChange={(e) =>
                   update(r.key, { kind: e.target.value as ActivityKind })
                 }
-                className={cx(inputClass(tried && !r.kind), "w-48")}
+                className={cx(inputClass(tried && !r.kind && !r.fixed), "w-60")}
               >
-                {r.kind === "" ? <option value="">Elige un tipo</option> : null}
+                {r.fixed ? (
+                  <option value="">{r.fixed} (se conserva)</option>
+                ) : r.kind === "" ? (
+                  <option value="">Elige un tipo</option>
+                ) : null}
                 {Object.entries(ACTIVITY_KINDS).map(([kind, label]) => (
                   <option key={kind} value={kind}>
                     {label}
@@ -249,7 +270,14 @@ export const ChecklistsPage = () => {
         }
       />
 
-      <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_32rem]">
+      <div
+        className={cx(
+          "grid items-start gap-6",
+          mode === "view"
+            ? "xl:grid-cols-[minmax(0,1fr)_32rem]"
+            : "xl:grid-cols-[minmax(0,1fr)_44rem]",
+        )}
+      >
         <Card bodyClass="">
           {checklists.isError ? (
             <ErrorState onRetry={() => void checklists.refetch()} />
@@ -348,9 +376,7 @@ export const ChecklistsPage = () => {
                     {index + 1}
                   </span>
                   <span className="flex-1">{a.name}</span>
-                  <span className="text-slate-500">
-                    {a.kind ? ACTIVITY_KINDS[a.kind] : "Otro tipo"}
-                  </span>
+                  <span className="text-slate-500">{kindLabel(a.kind)}</span>
                 </li>
               ))}
             </ol>

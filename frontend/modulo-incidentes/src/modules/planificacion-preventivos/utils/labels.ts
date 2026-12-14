@@ -128,3 +128,15 @@ export const ACTIVITY_KINDS: Record<ActivityKind, string> = {
 /** «3 meses», «1 semana». */
 export const durationText = (every: number, unit: FrequencyUnit) =>
   `${every} ${UNITS[unit][every === 1 ? 0 : 1]}`;
+
+/** Para mostrar: también los tipos que la app no crea pero conserva. */
+export const KIND_LABELS: Record<string, string> = {
+  ...ACTIVITY_KINDS,
+  date: "Fecha",
+  time: "Hora",
+  datetime: "Fecha y hora",
+  lookup: "Lista",
+};
+
+export const kindLabel = (kind: string | null) =>
+  (kind && KIND_LABELS[kind]) || "Otro tipo";

@@ -113,8 +113,8 @@ export type Activity = {
   id: number;
   order: number | null;
   name: string;
-  /** `null`: un tipo que la app no crea (p. ej., una lista). */
-  kind: ActivityKind | null;
+  /** Puede ser un tipo que la app no crea (fecha, hora, lista…); `null` si no se reconoce. */
+  kind: string | null;
 };
 
 export type ChecklistDetail = {
@@ -150,7 +150,8 @@ export type Catalogs = {
   teams: Ref[];
 };
 
-export type ActivityInput = { id?: number; name: string; kind: ActivityKind };
+/** Sin `kind`, una actividad existente conserva su tipo. */
+export type ActivityInput = { id?: number; name: string; kind?: ActivityKind };
 
 export type ChecklistInput = { name: string; activities: ActivityInput[] };
 

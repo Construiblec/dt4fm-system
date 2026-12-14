@@ -53,9 +53,14 @@ export class ActivityDto {
   @MaxLength(250)
   name!: string;
 
-  @ApiProperty({ enum: ACTIVITY_KINDS })
+  @ApiPropertyOptional({
+    enum: ACTIVITY_KINDS,
+    description:
+      'Obligatorio en una actividad nueva; sin él, una existente conserva su tipo',
+  })
+  @IsOptional()
   @IsIn(ACTIVITY_KINDS)
-  kind!: ChecklistFieldKind;
+  kind?: ChecklistFieldKind;
 }
 
 export class CreateChecklistDto {

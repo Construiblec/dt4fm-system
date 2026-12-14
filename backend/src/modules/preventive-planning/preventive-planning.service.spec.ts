@@ -963,6 +963,35 @@ describe('PreventivePlanningService', () => {
       ]);
     });
 
+    it('sin tipo, una actividad existente conserva el suyo (p. ej., fecha)', async () => {
+      gateway.findActivities.mockResolvedValue([
+        { _id: 12, Description: 'Fecha de revisión', ExecOrder: 1, Type: 999 },
+      ]);
+
+      await service.updateChecklist(SID, 7, {
+        activities: [
+          { name: 'Inicio', kind: 'flag' },
+          { id: 12, name: 'Fecha de revisión' },
+        ],
+      });
+
+      expect(gateway.updateCard).toHaveBeenCalledWith(
+        SID,
+        PREV_MAINT_TASK_CLASS,
+        12,
+        { Description: 'Fecha de revisión', Type: 999, ExecOrder: 2 },
+      );
+    });
+
+    it('400 con una actividad nueva sin tipo, sin escribir nada', async () => {
+      await expect(
+        service.updateChecklist(SID, 7, {
+          activities: [{ name: 'Sin tipo' }],
+        }),
+      ).rejects.toThrow('Elige el tipo de respuesta');
+      expect(gateway.createCard).not.toHaveBeenCalled();
+    });
+
     it('400 con una actividad de otro checklist, sin escribir nada', async () => {
       await expect(
         service.updateChecklist(SID, 7, {
