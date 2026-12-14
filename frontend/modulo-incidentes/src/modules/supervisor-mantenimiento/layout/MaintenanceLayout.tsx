@@ -5,6 +5,7 @@ import {
   CalendarRange,
   ChevronsUpDown,
   ClipboardList,
+  ListChecks,
   LogOut,
   Menu,
   UserRound,
@@ -37,6 +38,7 @@ import { useSessionStore } from "@/store/sessionStore";
 
 const HOME = "/supervisor-mantenimiento";
 const PLANS = "/supervisor-mantenimiento/planes";
+const CHECKLISTS = "/supervisor-mantenimiento/checklists";
 
 const NAV = [
   {
@@ -50,6 +52,12 @@ const NAV = [
     label: "Planes preventivos",
     icon: CalendarRange,
     active: (path: string) => path.startsWith(PLANS),
+  },
+  {
+    to: CHECKLISTS,
+    label: "Checklists",
+    icon: ListChecks,
+    active: (path: string) => path.startsWith(CHECKLISTS),
   },
 ];
 

@@ -579,6 +579,14 @@ describe('PreventivePlanningService', () => {
       expect(meta).toEqual({ total: 0, activePlans: 0, overdue: 0 });
     });
 
+    it('el detalle dice que es puntual', async () => {
+      markOneOff('100');
+
+      const { data } = await service.getPlan(SID, 100);
+
+      expect(data.isOneOff).toBe(true);
+    });
+
     it('409 al editarlo como plan', async () => {
       markOneOff('100');
 

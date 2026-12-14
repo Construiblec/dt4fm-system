@@ -1,6 +1,7 @@
 import { diffDays } from "@/modules/coordinador/domain/dates";
 import { formatDayMonthYear } from "@/shared/utils/dateUtils";
 import type {
+  ActivityKind,
   FrequencyUnit,
   Period,
   PlanSummary,
@@ -116,3 +117,14 @@ export const targetDetail = (target: PlanTarget, period: Period) => {
         : "Aún no tiene preventivo";
   }
 };
+
+export const ACTIVITY_KINDS: Record<ActivityKind, string> = {
+  posneg: "Correcto / Incorrecto",
+  flag: "Hecho / Pendiente",
+  text: "Texto",
+  number: "Número",
+};
+
+/** «3 meses», «1 semana». */
+export const durationText = (every: number, unit: FrequencyUnit) =>
+  `${every} ${UNITS[unit][every === 1 ? 0 : 1]}`;

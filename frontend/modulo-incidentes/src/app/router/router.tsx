@@ -29,7 +29,9 @@ import { AsistenteSLTaskDetailPage } from "@/modules/asistente-sl/pages/Asistent
 import { MaintenanceSupervisorDashboardPage } from "@/modules/supervisor-mantenimiento/pages/MaintenanceSupervisorDashboardPage";
 import { MaintenanceSupervisorDetailPage } from "@/modules/supervisor-mantenimiento/pages/MaintenanceSupervisorDetailPage";
 import { MaintenanceLayout } from "@/modules/supervisor-mantenimiento/layout/MaintenanceLayout";
+import { ChecklistsPage as PreventiveChecklistsPage } from "@/modules/planificacion-preventivos/pages/ChecklistsPage";
 import { PlanDetailPage } from "@/modules/planificacion-preventivos/pages/PlanDetailPage";
+import { PlanFormPage } from "@/modules/planificacion-preventivos/pages/PlanFormPage";
 import { PlansPage } from "@/modules/planificacion-preventivos/pages/PlansPage";
 import { TargetHistoryPage } from "@/modules/planificacion-preventivos/pages/TargetHistoryPage";
 import { AuthorizationsListPage } from "@/modules/supervisor-cav/pages/AuthorizationsListPage";
@@ -172,6 +174,18 @@ export const router = createBrowserRouter([
         element: <MaintenanceSupervisorDashboardPage />,
       },
       { path: "/supervisor-mantenimiento/planes", element: <PlansPage /> },
+      {
+        path: "/supervisor-mantenimiento/planes/nuevo",
+        element: <PlanFormPage />,
+      },
+      {
+        path: "/supervisor-mantenimiento/planes/:id/editar",
+        element: <PlanFormPage />,
+      },
+      {
+        path: "/supervisor-mantenimiento/checklists",
+        element: <PreventiveChecklistsPage />,
+      },
       {
         path: "/supervisor-mantenimiento/planes/:id",
         element: <PlanDetailPage />,

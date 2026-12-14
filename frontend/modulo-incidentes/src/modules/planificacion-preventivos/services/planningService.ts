@@ -3,11 +3,17 @@ import { env } from "@/config/env";
 import { attachSessionRenewal } from "@/shared/auth/sessionHttp";
 import { redirectToLogin } from "@/shared/auth/returnTo";
 import type {
+  Catalogs,
+  ChecklistDetail,
+  ChecklistInput,
+  ChecklistSummary,
   OneOff,
   PlanDetail,
+  PlanInput,
   PlanList,
   PlanTargets,
   TargetHistory,
+  PlanUpdate,
   TargetType,
 } from "../types";
 
@@ -17,13 +23,20 @@ const api = axios.create({
 
 attachSessionRenewal(api, "authorization");
 
-const get = async <T>(path: string, params?: object): Promise<T> => {
+const request = async <T>(
+  method: "get" | "post" | "put",
+  path: string,
+  { params, data }: { params?: object; data?: unknown } = {},
+): Promise<T> => {
   try {
-    const { data } = await api.get<T>(path, {
+    const response = await api.request<T>({
+      method,
+      url: path,
       params,
+      data,
       headers: { Authorization: localStorage.getItem("sessionId") ?? "" },
     });
-    return data;
+    return response.data;
   } catch (error) {
     if (axios.isAxiosError(error) && error.response?.status === 401) {
       redirectToLogin();
@@ -31,6 +44,9 @@ const get = async <T>(path: string, params?: object): Promise<T> => {
     throw error;
   }
 };
+
+const get = <T>(path: string, params?: object) =>
+  request<T>("get", path, { params });
 
 /** En la ruta del historial, el área común se escribe con guion. */
 const PATH_TYPE: Record<TargetType, string> = {
@@ -55,3 +71,29 @@ export const getOneOffs = async (siteId: number) =>
 export const getTargetHistory = async (pathType: string, id: number) =>
   (await get<{ data: TargetHistory }>(`/targets/${pathType}/${id}/history`))
     .data;
+
+export const getCatalogs = async (siteId: number) =>
+  (await get<{ data: Catalogs }>("/catalogs", { siteId })).data;
+
+export const getChecklists = async () =>
+  (await get<{ data: ChecklistSummary[] }>("/checklists")).data;
+
+export const getChecklist = async (id: number) =>
+  (await get<{ data: ChecklistDetail }>(`/checklists/${id}`)).data;
+
+export const createChecklist = async (data: ChecklistInput) =>
+  (await request<{ data: ChecklistDetail }>("post", "/checklists", { data }))
+    .data;
+
+export const updateChecklist = async (id: number, data: ChecklistInput) =>
+  (
+    await request<{ data: ChecklistDetail }>("put", `/checklists/${id}`, {
+      data,
+    })
+  ).data;
+
+export const createPlan = async (data: PlanInput) =>
+  (await request<{ data: PlanDetail }>("post", "/plans", { data })).data;
+
+export const updatePlan = async (id: number, data: PlanUpdate) =>
+  (await request<{ data: PlanDetail }>("put", `/plans/${id}`, { data })).data;

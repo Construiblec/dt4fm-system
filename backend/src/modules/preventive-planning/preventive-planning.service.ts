@@ -461,13 +461,17 @@ export class PreventivePlanningService {
   /** El plan con todos sus tramos y el avance de cada uno. */
   async getPlan(sessionId: string, id: number) {
     const ctx = await this.loadPlan(sessionId, id);
-    const progress =
-      ctx.periods.length > 0 ? await this.loadProgress(sessionId, ctx) : null;
+    const [progress, oneOff] = await Promise.all([
+      ctx.periods.length > 0 ? this.loadProgress(sessionId, ctx) : null,
+      this.oneOffs.findOneBy({ configId: String(id) }),
+    ]);
 
     return {
       success: true,
       data: {
         ...this.toSummary(ctx),
+        // Un puntual no se edita como plan.
+        isOneOff: oneOff !== null,
         periods: ctx.periods.map((period) => ({
           ...this.toPeriod(period, ctx.today),
           progress: countStatuses(

@@ -1,6 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
-import { getBuildings } from "@/modules/incidentes/services/buildingsService";
 import {
+  getBuildingLocations,
+  getBuildings,
+} from "@/modules/incidentes/services/buildingsService";
+import {
+  getCatalogs,
+  getChecklist,
+  getChecklists,
   getOneOffs,
   getPlan,
   getPlanTargets,
@@ -48,4 +54,33 @@ export const useTargetHistory = (pathType: string, id: number) =>
   useQuery({
     queryKey: [...PLANNING_KEY, "history", pathType, id],
     queryFn: () => getTargetHistory(pathType, id),
+  });
+
+export const useCatalogs = (siteId: number | null) =>
+  useQuery({
+    queryKey: [...PLANNING_KEY, "catalogs", siteId],
+    queryFn: () => getCatalogs(siteId as number),
+    enabled: siteId !== null,
+    staleTime: 5 * 60_000,
+  });
+
+export const useBuildingLocations = (siteId: number | null, enabled = true) =>
+  useQuery({
+    queryKey: [...PLANNING_KEY, "locations", siteId],
+    queryFn: () => getBuildingLocations(siteId as number),
+    enabled: enabled && siteId !== null,
+    staleTime: 5 * 60_000,
+  });
+
+export const useChecklists = () =>
+  useQuery({
+    queryKey: [...PLANNING_KEY, "checklists"],
+    queryFn: getChecklists,
+  });
+
+export const useChecklist = (id: number | null) =>
+  useQuery({
+    queryKey: [...PLANNING_KEY, "checklist", id],
+    queryFn: () => getChecklist(id as number),
+    enabled: id !== null,
   });

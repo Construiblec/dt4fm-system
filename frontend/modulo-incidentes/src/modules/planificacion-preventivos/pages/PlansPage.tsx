@@ -1,6 +1,7 @@
-import { Link, useSearchParams } from "react-router-dom";
-import { CalendarRange } from "lucide-react";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { CalendarRange, Plus } from "lucide-react";
 import {
+  Button,
   Card,
   EmptyState,
   ErrorState,
@@ -13,7 +14,7 @@ import {
 import { todayYmd } from "@/modules/coordinador/domain/dates";
 import { formatDayMonthYear } from "@/shared/utils/dateUtils";
 import { useBuildings, useOneOffs, usePlans } from "../hooks/usePlanning";
-import { planPath } from "../routes";
+import { newPlanPath, planPath } from "../routes";
 import type { PlanListItem, StatusCounts } from "../types";
 import {
   countOf,
@@ -69,6 +70,7 @@ const Tile = ({
 
 export const PlansPage = () => {
   const [params, setParams] = useSearchParams();
+  const navigate = useNavigate();
   const buildings = useBuildings();
   const siteId =
     Number(params.get("edificio")) || buildings.data?.[0]?.id || null;
@@ -84,6 +86,15 @@ export const PlansPage = () => {
       <PageHeader
         title="Planes preventivos"
         subtitle="Primero creas el plan con su checklist y sus tramos. Después, en cada tramo, eliges los equipos, unidades o áreas comunales y creas sus preventivos."
+        actions={
+          <Button
+            variant="primary"
+            icon={Plus}
+            onClick={() => navigate(newPlanPath(siteId))}
+          >
+            Nuevo plan
+          </Button>
+        }
       />
 
       {buildings.isError ? (

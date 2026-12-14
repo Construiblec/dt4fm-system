@@ -7,3 +7,10 @@ export const planPath = (id: number) => `${PLANS_PATH}/${id}`;
 
 export const historyPath = (type: TargetType, id: number) =>
   `${PLANS_PATH}/historial/${historyPathType(type)}/${id}`;
+
+export const CHECKLISTS_PATH = "/supervisor-mantenimiento/checklists";
+
+export const newPlanPath = (siteId?: number | null) =>
+  `${PLANS_PATH}/nuevo${siteId ? `?edificio=${siteId}` : ""}`;
+
+export const editPlanPath = (id: number) => `${PLANS_PATH}/${id}/editar`;

@@ -1,6 +1,13 @@
 import { useState } from "react";
-import { Link, useParams, useSearchParams } from "react-router-dom";
 import {
+  Link,
+  useNavigate,
+  useParams,
+  useSearchParams,
+} from "react-router-dom";
+import { Pencil } from "lucide-react";
+import {
+  Button,
   Card,
   Chip,
   Details,
@@ -16,7 +23,7 @@ import {
 import { cx } from "@/modules/coordinador/components/uiUtils";
 import { formatDayMonthYear } from "@/shared/utils/dateUtils";
 import { usePlan, usePlanTargets } from "../hooks/usePlanning";
-import { PLANS_PATH, historyPath } from "../routes";
+import { PLANS_PATH, editPlanPath, historyPath } from "../routes";
 import type { Period, TargetStatus } from "../types";
 import {
   NOUNS,
@@ -42,6 +49,7 @@ const capitalize = (text: string) => text[0].toUpperCase() + text.slice(1);
 export const PlanDetailPage = () => {
   const id = Number(useParams().id);
   const [params, setParams] = useSearchParams();
+  const navigate = useNavigate();
   const tramo = params.get("tramo");
   const plan = usePlan(id);
   const targets = usePlanTargets(
@@ -86,6 +94,13 @@ export const PlanDetailPage = () => {
       <PageHeader
         title={p.name}
         subtitle={`${frequencyText(p)} · ${scheduleText(p)}`}
+        actions={
+          p.isOneOff ? null : (
+            <Button icon={Pencil} onClick={() => navigate(editPlanPath(p.id))}>
+              Editar plan
+            </Button>
+          )
+        }
       />
 
       <Card>

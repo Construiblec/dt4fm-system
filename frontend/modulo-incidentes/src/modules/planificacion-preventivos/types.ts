@@ -46,6 +46,7 @@ export type PlanList = {
 
 export type PlanDetail = PlanSummary & {
   periods: (Period & { progress: StatusCounts })[];
+  isOneOff: boolean;
 };
 
 export type Preventive = {
@@ -99,3 +100,74 @@ export type TargetHistory = {
   lastDoneAt: string | null;
   preventives: Preventive[];
 };
+
+export type ActivityKind = "posneg" | "flag" | "text" | "number";
+
+export type ChecklistSummary = {
+  id: number;
+  name: string;
+  activityCount: number;
+};
+
+export type Activity = {
+  id: number;
+  order: number | null;
+  name: string;
+  /** `null`: un tipo que la app no crea (p. ej., una lista). */
+  kind: ActivityKind | null;
+};
+
+export type ChecklistDetail = {
+  id: number;
+  name: string;
+  activities: Activity[];
+};
+
+export type Group = Ref & { code: string | null; targetType: TargetType };
+
+export type CatalogAsset = {
+  id: number;
+  code: string | null;
+  name: string;
+  className: string | null;
+  groupId: number | null;
+  systemId: number | null;
+};
+
+export type CatalogSystem = {
+  id: number;
+  code: string | null;
+  name: string;
+  className: string | null;
+  assetIds: number[];
+};
+
+export type Catalogs = {
+  equipmentGroups: Group[];
+  spaceGroups: Group[];
+  assets: CatalogAsset[];
+  systems: CatalogSystem[];
+  teams: Ref[];
+};
+
+export type ActivityInput = { id?: number; name: string; kind: ActivityKind };
+
+export type ChecklistInput = { name: string; activities: ActivityInput[] };
+
+export type TargetRef = { type: TargetType; id: number };
+
+export type PlanInput = {
+  name: string;
+  siteId: number;
+  groupId: number;
+  checklistId: number;
+  teamId: number;
+  frequency: { every: number; unit: FrequencyUnit };
+  firstDueDate: string;
+  endDate: string | null;
+  targets: TargetRef[];
+};
+
+export type PlanUpdate = Partial<
+  Pick<PlanInput, "name" | "teamId" | "endDate" | "targets">
+>;
