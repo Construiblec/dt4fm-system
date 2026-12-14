@@ -76,13 +76,14 @@ import {
 import {
   countStatuses,
   groupTargetType,
+  listedIn,
   targetStatus,
   type TargetStatus,
 } from './utils/target-status.util';
 
 type Ref = { id: number; name: string };
 
-type PlanContext = {
+export type PlanContext = {
   plan: PlanCard;
   targetType: PreventiveTargetType;
   periods: PlanPeriod[];
@@ -90,7 +91,7 @@ type PlanContext = {
 };
 
 /** Un activo o espacio del plan y las fechas entre las que lo atiende; `null` = sin límite. */
-type PlanTarget = {
+export type PlanTarget = {
   card: TargetCard;
   from: LocalDate | null;
   until: LocalDate | null;
@@ -943,7 +944,8 @@ export class PreventivePlanningService {
     }
   }
 
-  private async loadPlan(sessionId: string, id: number): Promise<PlanContext> {
+  /** Plan que gestiona la app y que la sesión puede ver; si no, 404. */
+  async loadPlan(sessionId: string, id: number): Promise<PlanContext> {
     const plan = await this.call(
       () => this.gateway.findPlan(sessionId, id),
       'No se pudo consultar el plan',
@@ -1041,7 +1043,7 @@ export class PreventivePlanningService {
   }
 
   /** La lista del plan; sin ella, todo su grupo desde siempre. */
-  private async loadTargets(
+  async loadTargets(
     sessionId: string,
     ctx: PlanContext,
   ): Promise<PlanTarget[]> {
@@ -1108,12 +1110,9 @@ export class PreventivePlanningService {
     const inPeriod = progress.byPeriod.get(period.index);
     // Cuenta en el tramo si estuvo en la lista algún día de él; una vez por tramo.
     const seen = new Set<number>();
-    const inList = progress.targets.filter(({ card, from, until }) => {
-      const counts =
-        (!from || from <= period.end) &&
-        (!until || until > period.start) &&
-        !seen.has(card._id);
-      if (counts) seen.add(card._id);
+    const inList = progress.targets.filter((target) => {
+      const counts = listedIn(target, period) && !seen.has(target.card._id);
+      if (counts) seen.add(target.card._id);
       return counts;
     });
 

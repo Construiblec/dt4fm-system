@@ -4,6 +4,7 @@ import {
   type PmStatusId,
 } from '../../preventive-maintenance/constants/preventive-maint.constants';
 import type { PreventiveTargetType } from '../../preventive-maintenance/utils/preventive-target.util';
+import type { LocalDate } from './local-date.util';
 
 export type TargetStatus =
   | 'done'
@@ -26,6 +27,17 @@ export type PeriodPreventive = {
   ProcessStatus?: number | null;
   ExecEndDate?: string | null;
 };
+
+/**
+ * Si un activo o espacio de la lista cuenta en un tramo: estuvo en ella algún
+ * día del tramo. `null` = sin límite por ese lado.
+ */
+export const listedIn = (
+  listed: { from: LocalDate | null; until: LocalDate | null },
+  period: { start: LocalDate; end: LocalDate },
+): boolean =>
+  (!listed.from || listed.from <= period.end) &&
+  (!listed.until || listed.until > period.start);
 
 /** Los grupos de espacios se reconocen por código: sus Id cambian entre entornos. */
 export const groupTargetType = (

@@ -232,6 +232,23 @@ export class PreventivePlanningOpenmaintService {
     return id;
   }
 
+  /** Crea un preventivo en PM01 sin avanzarlo y devuelve su id. */
+  async createPreventive(
+    sessionId: string,
+    fields: Record<string, unknown>,
+  ): Promise<number> {
+    const response = (await this.client.post(
+      `/processes/${PREVENTIVE_MAINT_PROCESS}/instances`,
+      { _advance: false, ...fields },
+      sessionId,
+    )) as { data?: { _id?: number } };
+    const id = response.data?._id;
+    if (typeof id !== 'number') {
+      throw new Error('openMAINT no devolvió el id del preventivo');
+    }
+    return id;
+  }
+
   /** PUT parcial: openMAINT conserva los atributos que no llegan. */
   async updateCard(
     sessionId: string,

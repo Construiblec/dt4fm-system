@@ -4,6 +4,7 @@ import { DataSource } from 'typeorm';
 import {
   FREQUENCY_UNIT_IDS,
   MODIFY_ACTION_KEEP_MANUAL,
+  PM_ACTIONS,
   PM_STATUS_IDS,
 } from '../src/modules/preventive-maintenance/constants/preventive-maint.constants';
 import {
@@ -249,6 +250,236 @@ describe('PreventivePlanningController (e2e)', () => {
       gateway.findGroups.mockResolvedValue([]);
       gateway.findBuildingAssets.mockResolvedValue([]);
       gateway.findPlan.mockResolvedValue(null);
+    });
+  });
+
+  describe('crear preventivos', () => {
+    const PLAN_ID = 990002;
+    const ASSIGNEE = 50;
+    const created = new Map<number, number>();
+    let seq = 7000;
+
+    const post = (path: string, body: object = {}) =>
+      request(app.getHttpServer())
+        .post(`${BASE}${path}`)
+        .set('authorization', 'mock-session-id')
+        .send(body);
+    const cleanup = () =>
+      app
+        .get(DataSource)
+        .query('DELETE FROM preventive_execution WHERE config_id = $1', [
+          PLAN_ID,
+        ]);
+    /** La ejecución corre en segundo plano: se espera a que termine. */
+    const finished = async (id: unknown) => {
+      for (let attempt = 0; attempt < 100; attempt++) {
+        const { body } = await get(`/executions/${String(id)}`).expect(200);
+        if (body.data.status !== 'running') return body.data;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      throw new Error('La ejecución no terminó');
+    };
+    const card = (id: number, ProcessStatus: number) => ({
+      data: {
+        _id: id,
+        Asset: created.get(id),
+        Number: `PM.2026.${id}`,
+        ProcessStatus,
+        _tasklist: [{ _id: 'tarea' }],
+      },
+    });
+
+    beforeEach(async () => {
+      await cleanup();
+      process.env.PREVENTIVE_PLANNING_ENABLED = 'true';
+      created.clear();
+      const gateway = mocks.preventivePlanningOpenmaint;
+      gateway.findPlan.mockResolvedValue(plan({ _id: PLAN_ID }));
+      gateway.findGroupAssets.mockResolvedValue([
+        { _id: 1, Code: '1', Description: 'Colector : H5-1' },
+        { _id: 2, Code: '2', Description: 'Colector : H5-2' },
+      ]);
+      gateway.createPreventive.mockImplementation(
+        (_sid: string, fields: { Asset: number }) => {
+          seq += 1;
+          created.set(seq, fields.Asset);
+          return Promise.resolve(seq);
+        },
+      );
+      mocks.openmaint.getEmployees.mockResolvedValue({
+        data: [{ _id: ASSIGNEE, Team: plan().Team }],
+      });
+      mocks.preventiveOpenmaint.findWithTasklist.mockImplementation(
+        (_sid: string, id: number) =>
+          Promise.resolve(card(id, PM_STATUS_IDS.PLANNING)),
+      );
+      mocks.preventiveOpenmaint.findById.mockImplementation(
+        (_sid: string, id: number) =>
+          Promise.resolve(card(id, PM_STATUS_IDS.ACCEPTANCE)),
+      );
+      mocks.preventiveOpenmaint.findChecklistCard.mockImplementation(
+        (_sid: string, id: number) =>
+          Promise.resolve({
+            data: [
+              { Data: JSON.stringify([{ TaskDef: 1, CI: created.get(id) }]) },
+            ],
+          }),
+      );
+    });
+
+    afterEach(async () => {
+      delete process.env.PREVENTIVE_PLANNING_ENABLED;
+      const gateway = mocks.preventivePlanningOpenmaint;
+      gateway.findPlan.mockReset().mockResolvedValue(null);
+      gateway.findGroupAssets.mockReset().mockResolvedValue([]);
+      gateway.findPlanPreventives.mockReset().mockResolvedValue([]);
+      gateway.createPreventive.mockReset().mockResolvedValue(1);
+      mocks.openmaint.getEmployees.mockReset().mockResolvedValue({ data: [] });
+      mocks.preventiveOpenmaint.findWithTasklist.mockReset();
+      mocks.preventiveOpenmaint.findById.mockReset();
+      mocks.preventiveOpenmaint.findChecklistCard
+        .mockReset()
+        .mockResolvedValue({ data: [] });
+      mocks.preventiveOpenmaint.advance
+        .mockReset()
+        .mockResolvedValue({ data: {} });
+      await cleanup();
+    });
+
+    const start = (body: object = {}) =>
+      post(`/plans/${PLAN_ID}/executions`, {
+        targets: [
+          { type: 'asset', id: 1 },
+          { type: 'asset', id: 2 },
+        ],
+        assigneeId: ASSIGNEE,
+        ...body,
+      });
+
+    it('503 con el interruptor apagado', async () => {
+      delete process.env.PREVENTIVE_PLANNING_ENABLED;
+      await start().expect(503);
+    });
+
+    it('400 si un elemento no es del plan, el responsable es de otro equipo o el tramo no existe', async () => {
+      await start({ targets: [{ type: 'asset', id: 9 }] }).expect(400);
+      await start({ assigneeId: 51 }).expect(400);
+      await start({
+        plannedStart: new Date(Date.now() - 60 * DAY_MS).toISOString(),
+      }).expect(400);
+      expect(
+        mocks.preventivePlanningOpenmaint.createPreventive,
+      ).not.toHaveBeenCalled();
+    });
+
+    it('crea y asigna un preventivo por activo; repetir lo marca duplicado', async () => {
+      const { body } = await start({ notes: 'Llevar escalera' }).expect(202);
+      const done = await finished(body.data.id);
+
+      expect(done.status).toBe('done');
+      expect(
+        done.items.map((item: { targetId: number; status: string }) => [
+          item.targetId,
+          item.status,
+        ]),
+      ).toEqual([
+        [1, 'assigned'],
+        [2, 'assigned'],
+      ]);
+      const [, fields] =
+        mocks.preventivePlanningOpenmaint.createPreventive.mock.calls[0];
+      expect(fields).toMatchObject({ PrevMaintConfig: PLAN_ID, Asset: 1 });
+      expect(fields.DueExecEndDate).toMatch(/T23:59:00-05:00$/);
+      expect(mocks.preventiveOpenmaint.advance).toHaveBeenCalledWith(
+        'mock-session-id',
+        expect.any(Number),
+        expect.objectContaining({
+          action: PM_ACTIONS.ASSIGN,
+          notes: 'Llevar escalera',
+          fields: { Assignee: ASSIGNEE },
+        }),
+      );
+
+      const again = await start().expect(202);
+      const twice = await finished(again.body.data.id);
+      expect(twice.summary).toMatchObject({ duplicate: 2, total: 2 });
+      expect(
+        mocks.preventivePlanningOpenmaint.createPreventive,
+      ).toHaveBeenCalledTimes(2);
+
+      const { body: list } = await get(`/plans/${PLAN_ID}/executions`).expect(
+        200,
+      );
+      expect(list.meta.total).toBe(2);
+    });
+
+    it('se detiene si la lista de operación trae otros activos', async () => {
+      mocks.preventiveOpenmaint.findChecklistCard.mockResolvedValue({
+        data: [{ Data: JSON.stringify([{ TaskDef: 1, CI: 999 }]) }],
+      });
+
+      const { body } = await start({
+        targets: [{ type: 'asset', id: 1 }],
+      }).expect(202);
+      const done = await finished(body.data.id);
+
+      expect(done.status).toBe('stopped');
+      expect(done.items[0].status).toBe('failed');
+    });
+
+    it('lo fallido se reintenta, y un preventivo sin empezar se cancela', async () => {
+      mocks.preventivePlanningOpenmaint.createPreventive.mockRejectedValueOnce(
+        new Error('caído'),
+      );
+
+      const { body } = await start({
+        targets: [{ type: 'asset', id: 1 }],
+      }).expect(202);
+      const first = await finished(body.data.id);
+      expect(first.status).toBe('partial');
+
+      await post(`/executions/${first.id}/retry`).expect(202);
+      const second = await finished(first.id);
+      expect(second.status).toBe('done');
+      const item = second.items[0];
+      expect(item.status).toBe('assigned');
+
+      mocks.preventiveOpenmaint.findById.mockImplementation(
+        (_sid: string, id: number) =>
+          Promise.resolve(card(id, PM_STATUS_IDS.CANCELED)),
+      );
+      mocks.preventiveOpenmaint.findWithTasklist.mockImplementation(
+        (_sid: string, id: number) =>
+          Promise.resolve(card(id, PM_STATUS_IDS.ACCEPTANCE)),
+      );
+      const { body: canceled } = await post(
+        `/executions/${first.id}/items/${item.id}/cancel`,
+        { reason: 'Unidad ocupada' },
+      ).expect(200);
+      expect(canceled.data.items[0].status).toBe('canceled');
+      expect(mocks.preventiveOpenmaint.advance).toHaveBeenLastCalledWith(
+        'mock-session-id',
+        item.preventive.id,
+        expect.objectContaining({
+          action: PM_ACTIONS.CANCEL_FROM_ACCEPTANCE,
+          notes: 'Unidad ocupada',
+        }),
+      );
+    });
+
+    it('409 al cancelar si el técnico ya empezó', async () => {
+      const { body } = await start({
+        targets: [{ type: 'asset', id: 1 }],
+      }).expect(202);
+      const done = await finished(body.data.id);
+      mocks.preventiveOpenmaint.findWithTasklist.mockImplementation(
+        (_sid: string, id: number) =>
+          Promise.resolve(card(id, PM_STATUS_IDS.EXECUTION)),
+      );
+
+      await post(`/executions/${done.id}/items/${done.items[0].id}/cancel`, {
+        reason: 'Ya no hace falta',
+      }).expect(409);
     });
   });
 });

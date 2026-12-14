@@ -192,6 +192,7 @@ export const createPreventivePlanningOpenmaintServiceMock = () => ({
   findSystems: jest.fn().mockResolvedValue([]),
   findSystemAssetIds: jest.fn().mockResolvedValue([]),
   createCard: jest.fn().mockResolvedValue(1),
+  createPreventive: jest.fn().mockResolvedValue(1),
   updateCard: jest.fn().mockResolvedValue(undefined),
   deleteCard: jest.fn().mockResolvedValue(undefined),
 });

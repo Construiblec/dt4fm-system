@@ -2,17 +2,28 @@ import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { OpenmaintModule } from '../../integrations/openmaint/openmaint.module';
 import { PreventiveMaintenanceOpenmaintService } from '../preventive-maintenance/preventive-maintenance.openmaint.service';
+import { PreventiveExecutionItem } from './entities/preventive-execution-item.entity';
+import { PreventiveExecution } from './entities/preventive-execution.entity';
 import { PreventivePlanTarget } from './entities/preventive-plan-target.entity';
+import { PreventiveExecutionService } from './preventive-execution.service';
 import { PreventivePlanningController } from './preventive-planning.controller';
 import { PreventivePlanningOpenmaintService } from './preventive-planning.openmaint.service';
 import { PreventivePlanningService } from './preventive-planning.service';
 
 /** Planes de preventivos por activo o espacio: la app crea las órdenes, no openMAINT. */
 @Module({
-  imports: [OpenmaintModule, TypeOrmModule.forFeature([PreventivePlanTarget])],
+  imports: [
+    OpenmaintModule,
+    TypeOrmModule.forFeature([
+      PreventivePlanTarget,
+      PreventiveExecution,
+      PreventiveExecutionItem,
+    ]),
+  ],
   controllers: [PreventivePlanningController],
   providers: [
     PreventivePlanningService,
+    PreventiveExecutionService,
     PreventivePlanningOpenmaintService,
     PreventiveMaintenanceOpenmaintService,
   ],

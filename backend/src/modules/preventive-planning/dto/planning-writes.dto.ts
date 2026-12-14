@@ -6,6 +6,7 @@ import {
   IsArray,
   IsIn,
   IsInt,
+  IsISO8601,
   IsNotEmpty,
   IsOptional,
   IsString,
@@ -30,6 +31,9 @@ const LOCAL_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 /** Tope de activos o espacios por plan: el grupo más grande del clon tiene 33. */
 export const MAX_PLAN_TARGETS = 500;
+
+/** Tope por «Crear preventivos»: cada uno son 4 o 5 llamadas a openMAINT. */
+export const MAX_EXECUTION_TARGETS = 40;
 
 export class ActivityDto {
   @ApiPropertyOptional({ description: 'Actividad existente; sin él, es nueva' })
@@ -220,4 +224,43 @@ export class UpdatePlanDto {
   @ValidateNested({ each: true })
   @Type(() => TargetRefDto)
   targets?: TargetRefDto[];
+}
+
+export class CreateExecutionDto {
+  @ApiProperty({ type: [TargetRefDto] })
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(MAX_EXECUTION_TARGETS)
+  @ValidateNested({ each: true })
+  @Type(() => TargetRefDto)
+  targets!: TargetRefDto[];
+
+  @ApiProperty({ description: 'Responsable, del equipo del plan' })
+  @IsInt()
+  @Min(1)
+  assigneeId!: number;
+
+  @ApiPropertyOptional({
+    description: 'Inicio previsto; define el tramo. Por defecto, ahora',
+    example: '2027-01-10T09:00:00-05:00',
+  })
+  @IsOptional()
+  @IsISO8601({ strict: true })
+  plannedStart?: string;
+
+  @ApiPropertyOptional({ description: 'Nota para el responsable' })
+  @IsOptional()
+  @Transform(trim)
+  @IsString()
+  @MaxLength(500)
+  notes?: string;
+}
+
+export class CancelExecutionItemDto {
+  @ApiProperty({ example: 'La unidad está ocupada' })
+  @Transform(trim)
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(500)
+  reason!: string;
 }

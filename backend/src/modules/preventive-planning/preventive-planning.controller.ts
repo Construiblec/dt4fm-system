@@ -4,6 +4,7 @@ import {
   ForbiddenException,
   Get,
   Headers,
+  HttpCode,
   Param,
   Post,
   Put,
@@ -29,12 +30,15 @@ import {
   TargetHistoryQueryDto,
 } from './dto/planning-queries.dto';
 import {
+  CancelExecutionItemDto,
   CreateChecklistDto,
+  CreateExecutionDto,
   CreatePlanDto,
   UpdateChecklistDto,
   UpdatePlanDto,
 } from './dto/planning-writes.dto';
 import { PreventivePlanningEnabledGuard } from './guards/preventive-planning-enabled.guard';
+import { PreventiveExecutionService } from './preventive-execution.service';
 import { PreventivePlanningService } from './preventive-planning.service';
 
 const query = () => new ValidationPipe({ transform: true, whitelist: true });
@@ -51,6 +55,7 @@ const query = () => new ValidationPipe({ transform: true, whitelist: true });
 export class PreventivePlanningController {
   constructor(
     private readonly service: PreventivePlanningService,
+    private readonly executions: PreventiveExecutionService,
     private readonly sessionRoleService: SessionRoleService,
   ) {}
 
@@ -150,6 +155,87 @@ export class PreventivePlanningController {
     return this.service.updatePlan(sessionId, id, dto);
   }
 
+  @Post('plans/:id/executions')
+  @HttpCode(202)
+  @UseGuards(PreventivePlanningEnabledGuard)
+  @ApiOperation({
+    summary: 'Crear preventivos: uno por activo o espacio, en segundo plano',
+    description:
+      'Responde al guardar la ejecución; su avance se sigue en `GET /executions/:id`.',
+  })
+  @ApiResponse({ status: 202, description: 'Ejecución guardada' })
+  @ApiResponse({
+    status: 409,
+    description: 'Plan no manual u otra ejecución en curso',
+  })
+  @ApiResponse({ status: 503, description: 'Planificación apagada' })
+  async startExecution(
+    @Headers('authorization') sessionId: string,
+    @Param('id', PositiveIntPipe) id: number,
+    @Body() dto: CreateExecutionDto,
+  ) {
+    const { username } = await this.authorize(sessionId);
+    return this.executions.start(sessionId, id, dto, username);
+  }
+
+  @Get('plans/:id/executions')
+  @ApiOperation({
+    summary: 'Ejecuciones de un plan en un tramo; por defecto, el actual',
+  })
+  @ApiResponse({ status: 404, description: 'Plan o tramo no encontrado' })
+  async listExecutions(
+    @Headers('authorization') sessionId: string,
+    @Param('id', PositiveIntPipe) id: number,
+    @Query(query()) { period }: PlanTargetsQueryDto,
+  ) {
+    await this.authorize(sessionId);
+    return this.executions.listExecutions(sessionId, id, period);
+  }
+
+  @Get('executions/:id')
+  @ApiOperation({ summary: 'Avance de una ejecución, elemento por elemento' })
+  @ApiResponse({ status: 404, description: 'No encontrada' })
+  async getExecution(
+    @Headers('authorization') sessionId: string,
+    @Param('id', PositiveIntPipe) id: number,
+  ) {
+    await this.authorize(sessionId);
+    return this.executions.getExecution(sessionId, id);
+  }
+
+  @Post('executions/:id/retry')
+  @HttpCode(202)
+  @UseGuards(PreventivePlanningEnabledGuard)
+  @ApiOperation({ summary: 'Reintenta los elementos fallidos o interrumpidos' })
+  @ApiResponse({ status: 409, description: 'En curso o nada que reintentar' })
+  @ApiResponse({ status: 503, description: 'Planificación apagada' })
+  async retryExecution(
+    @Headers('authorization') sessionId: string,
+    @Param('id', PositiveIntPipe) id: number,
+  ) {
+    await this.authorize(sessionId);
+    return this.executions.retry(sessionId, id);
+  }
+
+  @Post('executions/:id/items/:itemId/cancel')
+  @HttpCode(200)
+  @UseGuards(PreventivePlanningEnabledGuard)
+  @ApiOperation({
+    summary: 'Cancela el preventivo de un elemento',
+    description: 'Solo antes de que el técnico empiece (PM01 o PM02).',
+  })
+  @ApiResponse({ status: 409, description: 'El técnico ya empezó' })
+  @ApiResponse({ status: 503, description: 'Planificación apagada' })
+  async cancelExecutionItem(
+    @Headers('authorization') sessionId: string,
+    @Param('id', PositiveIntPipe) id: number,
+    @Param('itemId', PositiveIntPipe) itemId: number,
+    @Body() dto: CancelExecutionItemDto,
+  ) {
+    await this.authorize(sessionId);
+    return this.executions.cancelItem(sessionId, id, itemId, dto.reason);
+  }
+
   @Get('plans')
   @ApiOperation({
     summary: 'Planes que gestiona la app, con el avance del tramo actual',
@@ -203,16 +289,18 @@ export class PreventivePlanningController {
     return this.service.getTargetHistory(sessionId, type, id, limit ?? 20);
   }
 
-  private async authorize(sessionId: string): Promise<void> {
+  private async authorize(sessionId: string): Promise<{ username: string }> {
     if (!sessionId?.trim()) {
       throw new UnauthorizedException('Falta el token de sesión');
     }
 
-    const role = await this.sessionRoleService.resolveRole(sessionId);
+    const { role, username } =
+      await this.sessionRoleService.resolveIdentity(sessionId);
     if (!isMaintenanceSupervisorRole(role ?? undefined)) {
       throw new ForbiddenException(
         'El rol no tiene acceso a la planificación de preventivos',
       );
     }
+    return { username };
   }
 }
