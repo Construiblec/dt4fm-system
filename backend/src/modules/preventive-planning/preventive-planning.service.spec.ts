@@ -568,6 +568,10 @@ describe('PreventivePlanningService', () => {
         }),
       );
       expect(data.assets.find((item) => item.id === 1)?.systemId).toBeNull();
+      expect(gateway.findSystemAssetIds).toHaveBeenCalledWith(
+        SID,
+        expect.objectContaining({ _id: 70, _type: 'SistemaDeAgua' }),
+      );
     });
   });
 

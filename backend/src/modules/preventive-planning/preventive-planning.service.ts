@@ -193,7 +193,7 @@ export class PreventivePlanningService {
       () =>
         Promise.all(
           systems.map((system) =>
-            this.gateway.findSystemAssetIds(sessionId, system._id),
+            this.gateway.findSystemAssetIds(sessionId, system),
           ),
         ),
       'No se pudieron consultar los activos de cada sistema',

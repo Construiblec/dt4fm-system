@@ -189,13 +189,18 @@ export class PreventivePlanningOpenmaintService {
     ]);
   }
 
-  /** Ids de los activos que forman el sistema. */
+  /**
+   * Ids de los activos que forman el sistema. Las relaciones se piden por la
+   * clase real de la tarjeta (`SistemaDeAgua`…): por `System` llegan vacías
+   * (comprobado en el clon el 14/12).
+   */
   async findSystemAssetIds(
     sessionId: string,
-    systemId: number,
+    system: SystemCard,
   ): Promise<number[]> {
+    const systemId = system._id;
     const response = (await this.client.get(
-      `/classes/System/cards/${systemId}/relations`,
+      `/classes/${system._type ?? 'System'}/cards/${systemId}/relations`,
       sessionId,
     )) as CardsResponse<RelationRow>;
     if (!Array.isArray(response.data)) {
