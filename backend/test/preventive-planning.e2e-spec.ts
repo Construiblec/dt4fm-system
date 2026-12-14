@@ -388,7 +388,14 @@ describe('PreventivePlanningController (e2e)', () => {
       ]);
       const [, fields] =
         mocks.preventivePlanningOpenmaint.createPreventive.mock.calls[0];
-      expect(fields).toMatchObject({ PrevMaintConfig: PLAN_ID, Asset: 1 });
+      expect(fields).toMatchObject({
+        PrevMaintConfig: PLAN_ID,
+        Asset: 1,
+        Site: 564939,
+        Team: 2397132,
+        CISubset: 595444,
+        ShortDescr: 'Colectores',
+      });
       expect(fields.DueExecEndDate).toMatch(/T23:59:00-05:00$/);
       expect(mocks.preventiveOpenmaint.advance).toHaveBeenCalledWith(
         'mock-session-id',

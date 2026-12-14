@@ -94,6 +94,9 @@ type RelationRow = {
 
 type CardsResponse<T> = { data?: T[]; meta?: { total?: number } };
 
+/** Actividad con la que arranca un `PreventiveMaint` creado por la API. */
+const PM_OPENING_ACTIVITY = 'PM01-Opening';
+
 /** Dominio 1:N que une un sistema con los activos que lo forman. */
 const SYSTEM_ASSET_DOMAIN = 'SystemPlantAsset';
 
@@ -232,14 +235,22 @@ export class PreventivePlanningOpenmaintService {
     return id;
   }
 
-  /** Crea un preventivo en PM01 sin avanzarlo y devuelve su id. */
+  /**
+   * Crea un preventivo en PM01 sin avanzarlo y devuelve su id. La API exige
+   * `_type` y la actividad de apertura (comprobado en el clon el 14/12).
+   */
   async createPreventive(
     sessionId: string,
     fields: Record<string, unknown>,
   ): Promise<number> {
     const response = (await this.client.post(
       `/processes/${PREVENTIVE_MAINT_PROCESS}/instances`,
-      { _advance: false, ...fields },
+      {
+        _type: PREVENTIVE_MAINT_PROCESS,
+        _activity: PM_OPENING_ACTIVITY,
+        _advance: false,
+        ...fields,
+      },
       sessionId,
     )) as { data?: { _id?: number } };
     const id = response.data?._id;

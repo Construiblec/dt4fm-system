@@ -36,7 +36,10 @@ import {
   LIVE_ITEM_STATUSES,
   PreventiveExecutionItem,
 } from './entities/preventive-execution-item.entity';
-import { PreventivePlanningOpenmaintService } from './preventive-planning.openmaint.service';
+import {
+  type PlanCard,
+  PreventivePlanningOpenmaintService,
+} from './preventive-planning.openmaint.service';
 import { PreventivePlanningService } from './preventive-planning.service';
 import { type LocalDate, toLocalDate } from './utils/local-date.util';
 import { periodContaining } from './utils/plan-periods.util';
@@ -461,6 +464,10 @@ export class PreventiveExecutionService implements OnApplicationBootstrap {
       order: { id: 'ASC' },
     });
     const state: RunState = { checklistChecked: false, stop: null };
+    // openMAINT no copia del plan su edificio, equipo, grupo ni título: van al crear.
+    const plan = pending.length
+      ? await this.gateway.findPlan(sessionId, Number(execution.configId))
+      : null;
     const limiter = new ReadLimiter(EXECUTION_CONCURRENCY);
 
     try {
@@ -469,7 +476,7 @@ export class PreventiveExecutionService implements OnApplicationBootstrap {
           limiter.run(() =>
             state.stop
               ? Promise.resolve()
-              : this.processItem(sessionId, execution, item, state),
+              : this.processItem(sessionId, execution, plan, item, state),
           ),
         ),
       );
@@ -501,6 +508,7 @@ export class PreventiveExecutionService implements OnApplicationBootstrap {
   private async processItem(
     sessionId: string,
     execution: PreventiveExecution,
+    plan: PlanCard | null,
     item: PreventiveExecutionItem,
     state: RunState,
   ) {
@@ -522,6 +530,10 @@ export class PreventiveExecutionService implements OnApplicationBootstrap {
         pmId = await withLockRetry(() =>
           this.gateway.createPreventive(sessionId, {
             PrevMaintConfig: Number(execution.configId),
+            Site: plan?.Site ?? null,
+            Team: plan?.Team ?? null,
+            CISubset: plan?.CISubset ?? null,
+            ShortDescr: plan?.Name?.trim() || plan?.Code || null,
             [attr]: targetId,
             // Sin inicio previsto, el número sale sin año.
             ExpExecStartDate: execution.plannedStart.toISOString(),
