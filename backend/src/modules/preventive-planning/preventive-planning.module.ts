@@ -5,6 +5,7 @@ import { PreventiveMaintenanceOpenmaintService } from '../preventive-maintenance
 import { PushNotificationsModule } from '../push-notifications/push-notifications.module';
 import { PreventiveExecutionItem } from './entities/preventive-execution-item.entity';
 import { PreventiveExecution } from './entities/preventive-execution.entity';
+import { PreventiveOneOff } from './entities/preventive-one-off.entity';
 import { PreventivePlanTarget } from './entities/preventive-plan-target.entity';
 import { PreventiveSkip } from './entities/preventive-skip.entity';
 import { PreventiveExecutionService } from './preventive-execution.service';
@@ -22,6 +23,7 @@ import { PreventivePlanningService } from './preventive-planning.service';
       PreventiveExecution,
       PreventiveExecutionItem,
       PreventiveSkip,
+      PreventiveOneOff,
     ]),
   ],
   controllers: [PreventivePlanningController],

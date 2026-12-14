@@ -18,6 +18,7 @@ import {
   PREV_MAINT_CONFIG_CLASS,
   PREV_MAINT_DEF_CLASS,
 } from '../preventive-maintenance/constants/preventive-maint.constants';
+import type { PreventiveOneOff } from './entities/preventive-one-off.entity';
 import type { PreventivePlanTarget } from './entities/preventive-plan-target.entity';
 import type { PreventiveSkip } from './entities/preventive-skip.entity';
 import { PreventivePlanningService } from './preventive-planning.service';
@@ -155,6 +156,22 @@ const skipsRepo = () => {
   };
 };
 
+/** Puntuales en memoria. */
+const oneOffsRepo = () => {
+  const rows: PreventiveOneOff[] = [];
+  return {
+    rows,
+    find: jest.fn(() => Promise.resolve(rows)),
+    findOneBy: jest.fn(({ configId }: { configId: string }) =>
+      Promise.resolve(rows.find((row) => row.configId === configId) ?? null),
+    ),
+    insert: jest.fn((item: Partial<PreventiveOneOff>) => {
+      rows.push({ createdAt: new Date(), ...item } as PreventiveOneOff);
+      return Promise.resolve();
+    }),
+  };
+};
+
 const pm = (
   _id: number,
   target: Record<string, number>,
@@ -182,6 +199,7 @@ describe('PreventivePlanningService', () => {
   let testData: ReturnType<typeof createTestDataVisibilityMock>;
   let planTargets: ReturnType<typeof planTargetsRepo>;
   let skips: ReturnType<typeof skipsRepo>;
+  let oneOffs: ReturnType<typeof oneOffsRepo>;
   let service: PreventivePlanningService;
 
   beforeEach(() => {
@@ -245,6 +263,7 @@ describe('PreventivePlanningService', () => {
     gateway.createCard.mockImplementation(() => Promise.resolve(++nextId));
     planTargets = planTargetsRepo();
     skips = skipsRepo();
+    oneOffs = oneOffsRepo();
     service = new PreventivePlanningService(
       gateway as never,
       preventives as never,
@@ -252,6 +271,7 @@ describe('PreventivePlanningService', () => {
       testData as never,
       planTargets as never,
       skips as never,
+      oneOffs as never,
     );
   });
 
@@ -501,6 +521,74 @@ describe('PreventivePlanningService', () => {
       await expect(service.getPlanTargets(SID, 100, 9)).rejects.toBeInstanceOf(
         NotFoundException,
       );
+    });
+  });
+
+  describe('preventivo puntual', () => {
+    const markOneOff = (configId: string) =>
+      oneOffs.rows.push({
+        configId,
+        createdBy: 'supervisor',
+        createdAt: new Date('2026-12-14T15:00:00Z'),
+      });
+
+    it('la lista de planes no lo muestra ni lo cuenta como activo', async () => {
+      markOneOff('100');
+      gateway.findPlans.mockResolvedValue([plan()]);
+
+      const { data, meta } = await service.listPlans(SID, 564939);
+
+      expect(data).toEqual([]);
+      expect(meta).toEqual({ total: 0, activePlans: 0 });
+    });
+
+    it('409 al editarlo como plan', async () => {
+      markOneOff('100');
+
+      await expect(
+        service.updatePlan(SID, 100, { name: 'Otro' }),
+      ).rejects.toThrow('Un preventivo puntual no se edita');
+      expect(gateway.updateCard).not.toHaveBeenCalled();
+    });
+
+    it('lista los abiertos con su avance; uno ya hecho no sale', async () => {
+      markOneOff('100');
+      markOneOff('400');
+      gateway.findPlans.mockResolvedValue([
+        plan(),
+        plan({ _id: 400, Name: 'Ya revisado' }),
+        plan({ _id: 300, Name: 'Plan normal' }),
+      ]);
+      const base = gateway.findPlanPreventives.getMockImplementation() as (
+        ...args: unknown[]
+      ) => Promise<unknown>;
+      gateway.findPlanPreventives.mockImplementation(
+        (sid: string, id: number) =>
+          id === 400
+            ? Promise.resolve(
+                [1, 2, 3].map((asset) =>
+                  pm(
+                    20 + asset,
+                    { Asset: asset },
+                    PM_STATUS_IDS.COMPLETED,
+                    '2027-01-13T05:19:54Z',
+                    '2026-12-10T15:00:00Z',
+                  ),
+                ),
+              )
+            : base(sid, id),
+      );
+
+      const { data, meta } = await service.listOneOffs(SID, 564939);
+
+      expect(meta).toEqual({ total: 1 });
+      expect(data[0]).toMatchObject({
+        id: 100,
+        name: 'Colectores',
+        period: { index: 0, end: '2027-01-13' },
+        progress: { done: 1, in_progress: 1, pending: 1 },
+        createdBy: 'supervisor',
+      });
     });
   });
 
@@ -867,6 +955,14 @@ describe('PreventivePlanningService', () => {
         _id: 7,
         Description: 'Colectores',
       });
+    });
+
+    it('con quien lo crea, lo marca como puntual', async () => {
+      await service.createPlan(SID, dto(), 'supervisor');
+
+      expect(oneOffs.rows).toEqual([
+        expect.objectContaining({ configId: '1001', createdBy: 'supervisor' }),
+      ]);
     });
 
     it('crea el plan inactivo en KeepManual y guarda su lista, aunque un activo no sea del grupo', async () => {

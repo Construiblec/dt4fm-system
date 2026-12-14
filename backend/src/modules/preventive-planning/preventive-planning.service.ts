@@ -53,6 +53,7 @@ import type {
   UpdateChecklistDto,
   UpdatePlanDto,
 } from './dto/planning-writes.dto';
+import { PreventiveOneOff } from './entities/preventive-one-off.entity';
 import { PreventivePlanTarget } from './entities/preventive-plan-target.entity';
 import { PreventiveSkip } from './entities/preventive-skip.entity';
 import {
@@ -186,6 +187,8 @@ export class PreventivePlanningService {
     private readonly planTargets: Repository<PreventivePlanTarget>,
     @InjectRepository(PreventiveSkip)
     private readonly skips: Repository<PreventiveSkip>,
+    @InjectRepository(PreventiveOneOff)
+    private readonly oneOffs: Repository<PreventiveOneOff>,
   ) {}
 
   /** Grupos del edificio, equipos de trabajo y tipos de actividad. */
@@ -362,7 +365,10 @@ export class PreventivePlanningService {
       siteId: plan.Site,
       teamId: plan.Team,
     }));
-    const managed = visible.filter((plan) => plan.Active !== true);
+    const oneOffIds = await this.oneOffIds();
+    const managed = visible.filter(
+      (plan) => plan.Active !== true && !oneOffIds.has(String(plan._id)),
+    );
     const today = this.today();
     const limiter = new ReadLimiter(PLAN_READ_CONCURRENCY);
 
@@ -380,9 +386,69 @@ export class PreventivePlanningService {
         data: data.sort(byName),
         meta: {
           total: data.length,
-          activePlans: visible.length - managed.length,
+          activePlans: visible.filter((plan) => plan.Active === true).length,
         },
       };
+    } finally {
+      limiter.close();
+    }
+  }
+
+  /**
+   * Puntuales del edificio con algo pendiente o en curso, del más reciente al más antiguo.
+   * shortcut: lee en openMAINT todos los puntuales del edificio; si se acumulan, cortar por fecha límite.
+   */
+  async listOneOffs(sessionId: string, siteId: number) {
+    const rows = new Map(
+      (await this.oneOffs.find()).map((row) => [row.configId, row]),
+    );
+    const include = await this.testData.canSeeTestData(sessionId);
+    const plans = await this.call(
+      () => this.gateway.findPlans(sessionId, siteId),
+      'No se pudieron consultar los preventivos puntuales',
+    );
+    const visible = await this.testData.filterCards(
+      plans.filter((plan) => rows.has(String(plan._id))),
+      include,
+      (plan) => ({ siteId: plan.Site, teamId: plan.Team }),
+    );
+    const today = this.today();
+    const limiter = new ReadLimiter(PLAN_READ_CONCURRENCY);
+
+    try {
+      const data = await Promise.all(
+        visible.map((plan) =>
+          limiter.run(async () => {
+            const ctx = this.context(plan, today);
+            const [period] = ctx.periods;
+            const progress = period
+              ? countStatuses(
+                  this.statusesIn(
+                    period,
+                    await this.loadProgress(sessionId, ctx),
+                    ctx,
+                  ).map((row) => row.status),
+                )
+              : null;
+            const row = rows.get(String(plan._id)) as PreventiveOneOff;
+            return {
+              ...this.toSummary(ctx),
+              period: period ? this.toPeriod(period, today) : null,
+              progress,
+              createdBy: row.createdBy,
+              createdAt: row.createdAt,
+            };
+          }),
+        ),
+      );
+      const open = data
+        .filter(
+          ({ progress }) =>
+            progress !== null && progress.pending + progress.in_progress > 0,
+        )
+        .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+
+      return { success: true, data: open, meta: { total: open.length } };
     } finally {
       limiter.close();
     }
@@ -739,7 +805,8 @@ export class PreventivePlanningService {
   }
 
   /** Plan inactivo en `KeepManual`: openMAINT no crea sus órdenes; la app sí. */
-  async createPlan(sessionId: string, dto: CreatePlanDto) {
+  /** Con `oneOffBy`, el plan es un preventivo puntual: se marca y la lista de planes no lo muestra. */
+  async createPlan(sessionId: string, dto: CreatePlanDto, oneOffBy?: string) {
     const include = await this.testData.canSeeTestData(sessionId);
     if (!include && (await this.testData.isHiddenSite(dto.siteId))) {
       throw new NotFoundException('Edificio no encontrado');
@@ -795,6 +862,12 @@ export class PreventivePlanningService {
     );
 
     try {
+      if (oneOffBy) {
+        await this.oneOffs.insert({
+          configId: String(planId),
+          createdBy: oneOffBy,
+        });
+      }
       await this.planTargets.insert(
         targets.map((card) => ({
           configId: String(planId),
@@ -823,6 +896,11 @@ export class PreventivePlanningService {
    */
   async updatePlan(sessionId: string, id: number, dto: UpdatePlanDto) {
     const ctx = await this.loadPlan(sessionId, id);
+    if (await this.oneOffs.findOneBy({ configId: String(id) })) {
+      throw new ConflictException(
+        'Un preventivo puntual no se edita: crea otro o cancela su preventivo',
+      );
+    }
     const { plan } = ctx;
     if (plan.ModifyAction !== MODIFY_ACTION_KEEP_MANUAL) {
       throw new ConflictException(
@@ -1044,6 +1122,24 @@ export class PreventivePlanningService {
   }
 
   /** Borra lo creado, del último al primero; lo que no se pueda borrar queda en el log. */
+  /** Deshace un puntual cuyos preventivos no se pudieron empezar a crear. */
+  async discardOneOff(sessionId: string, id: number) {
+    await this.undo(sessionId, [[PREV_MAINT_CONFIG_CLASS, id]]);
+    await Promise.all([
+      this.planTargets.delete({ configId: String(id) }),
+      this.oneOffs.delete({ configId: String(id) }),
+    ]).catch((error) =>
+      this.logger.error(
+        `Quedó el puntual ${id} en la base — ${describeError(error)}`,
+      ),
+    );
+  }
+
+  private async oneOffIds(): Promise<Set<string>> {
+    const rows = await this.oneOffs.find({ select: { configId: true } });
+    return new Set(rows.map((row) => row.configId));
+  }
+
   private async undo(sessionId: string, created: CardRef[]) {
     for (const [className, id] of [...created].reverse()) {
       try {

@@ -260,6 +260,66 @@ export class CreateExecutionDto {
   notes?: string;
 }
 
+export class CreateOneOffDto {
+  @ApiProperty({
+    description: 'Motivo; es el título del preventivo',
+    example: 'Revisión después del corte de agua del 12 dic',
+  })
+  @Transform(trim)
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(100)
+  reason!: string;
+
+  @ApiProperty({ description: 'Edificio' })
+  @IsInt()
+  @Min(1)
+  siteId!: number;
+
+  @ApiProperty({ description: 'Grupo de equipos o de espacios del edificio' })
+  @IsInt()
+  @Min(1)
+  groupId!: number;
+
+  @ApiProperty()
+  @IsInt()
+  @Min(1)
+  checklistId!: number;
+
+  @ApiProperty({ description: 'Equipo de trabajo' })
+  @IsInt()
+  @Min(1)
+  teamId!: number;
+
+  @ApiProperty({ type: [TargetRefDto] })
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(MAX_EXECUTION_TARGETS)
+  @ValidateNested({ each: true })
+  @Type(() => TargetRefDto)
+  targets!: TargetRefDto[];
+
+  @ApiProperty({ description: 'Responsable, del equipo de trabajo' })
+  @IsInt()
+  @Min(1)
+  assigneeId!: number;
+
+  @ApiProperty({ example: '2026-12-15T09:00:00-05:00' })
+  @IsISO8601({ strict: true })
+  plannedStart!: string;
+
+  @ApiProperty({ description: 'Fecha límite', example: '2026-12-19' })
+  @Matches(LOCAL_DATE)
+  dueDate!: string;
+
+  @ApiPropertyOptional({ description: 'Nota para el responsable' })
+  @IsOptional()
+  @Transform(trim)
+  @IsString()
+  @MaxLength(500)
+  notes?: string;
+}
+
 export class CreateSkipDto {
   @ApiProperty({ description: 'Número de tramo (0 = el primero)' })
   @IsInt()

@@ -28,7 +28,10 @@ import {
   type PreventiveTargetType,
 } from '../preventive-maintenance/utils/preventive-target.util';
 import { PushDispatchService } from '../push-notifications/push-dispatch.service';
-import type { CreateExecutionDto } from './dto/planning-writes.dto';
+import type {
+  CreateExecutionDto,
+  CreateOneOffDto,
+} from './dto/planning-writes.dto';
 import {
   type ExecutionStatus,
   PreventiveExecution,
@@ -43,7 +46,11 @@ import {
   PreventivePlanningOpenmaintService,
 } from './preventive-planning.openmaint.service';
 import { PreventivePlanningService } from './preventive-planning.service';
-import { type LocalDate, toLocalDate } from './utils/local-date.util';
+import {
+  daysBetween,
+  type LocalDate,
+  toLocalDate,
+} from './utils/local-date.util';
 import { periodContaining } from './utils/plan-periods.util';
 import { listedIn } from './utils/target-status.util';
 import { isUniqueViolation } from './utils/unique-violation.util';
@@ -197,16 +204,7 @@ export class PreventiveExecutionService implements OnApplicationBootstrap {
       );
     }
 
-    const employees = await this.call(
-      () => this.openmaint.getEmployees(sessionId),
-      'No se pudieron consultar los empleados',
-    );
-    const assignee = (employees.data ?? []).find(
-      (employee) => employee._id === dto.assigneeId,
-    );
-    if (!assignee || assignee.Team !== ctx.plan.Team) {
-      throw new BadRequestException('El responsable no es del equipo del plan');
-    }
+    await this.checkAssignee(sessionId, dto.assigneeId, ctx.plan.Team);
 
     const taken = await this.takenTargets(
       sessionId,
@@ -254,6 +252,82 @@ export class PreventiveExecutionService implements OnApplicationBootstrap {
 
     this.launch(sessionId, execution.id);
     return this.getExecution(sessionId, Number(execution.id));
+  }
+
+  /**
+   * Preventivo puntual: un plan oculto de un solo tramo, del inicio previsto a
+   * la fecha límite, y su ejecución. Si la ejecución no arranca, se deshace.
+   */
+  async createOneOff(
+    sessionId: string,
+    dto: CreateOneOffDto,
+    username: string,
+  ) {
+    const start = toLocalDate(new Date(dto.plannedStart)) as LocalDate;
+    const due = dto.dueDate;
+    if (due < (toLocalDate(new Date()) as LocalDate)) {
+      throw new BadRequestException('La fecha límite ya pasó');
+    }
+    if (start > due) {
+      throw new BadRequestException(
+        'El inicio previsto es posterior a la fecha límite',
+      );
+    }
+    await this.checkAssignee(sessionId, dto.assigneeId, dto.teamId);
+
+    const { data: plan } = await this.planning.createPlan(
+      sessionId,
+      {
+        name: dto.reason,
+        siteId: dto.siteId,
+        groupId: dto.groupId,
+        checklistId: dto.checklistId,
+        teamId: dto.teamId,
+        frequency: { every: daysBetween(start, due) + 1, unit: 'days' },
+        firstDueDate: due,
+        endDate: due,
+        targets: dto.targets,
+      },
+      username,
+    );
+    try {
+      const { data: execution } = await this.start(
+        sessionId,
+        plan.id,
+        {
+          targets: dto.targets,
+          assigneeId: dto.assigneeId,
+          plannedStart: dto.plannedStart,
+          notes: dto.notes,
+        },
+        username,
+      );
+      return {
+        success: true,
+        data: { planId: plan.id, executionId: execution.id },
+      };
+    } catch (error) {
+      await this.planning.discardOneOff(sessionId, plan.id);
+      throw error;
+    }
+  }
+
+  /** openMAINT solo filtra el equipo en su propia pantalla: aquí se comprueba. */
+  private async checkAssignee(
+    sessionId: string,
+    assigneeId: number,
+    teamId?: number | null,
+  ) {
+    const employees = await this.call(
+      () => this.openmaint.getEmployees(sessionId),
+      'No se pudieron consultar los empleados',
+    );
+    const assignee = (employees.data ?? []).find(
+      (employee) => employee._id === assigneeId,
+    );
+    if (!assignee || assignee.Team !== teamId) {
+      throw new BadRequestException('El responsable no es del equipo del plan');
+    }
   }
 
   /** Ejecuciones de un plan en un tramo; por defecto, el actual. */

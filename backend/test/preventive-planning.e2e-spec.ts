@@ -587,4 +587,199 @@ describe('PreventivePlanningController (e2e)', () => {
       await send('delete', `/plans/${PLAN_ID}/skips/${skip.id}`).expect(404);
     });
   });
+
+  describe('preventivo puntual', () => {
+    const ONE_OFF_ID = 990004;
+    const ASSIGNEE = 60;
+    const DUE = new Date(Date.now() + 5 * DAY_MS).toISOString().slice(0, 10);
+    let saved: Record<string, unknown> = {};
+    let seq = 8000;
+
+    const send = (method: 'post' | 'put', path: string, body: object) =>
+      request(app.getHttpServer())
+        [method](`${BASE}${path}`)
+        .set('authorization', 'mock-session-id')
+        .send(body);
+    const cleanup = () =>
+      Promise.all(
+        [
+          'preventive_execution',
+          'preventive_plan_target',
+          'preventive_one_off',
+        ].map((table) =>
+          app
+            .get(DataSource)
+            .query(`DELETE FROM ${table} WHERE config_id = $1`, [ONE_OFF_ID]),
+        ),
+      );
+    const finished = async (id: unknown) => {
+      for (let attempt = 0; attempt < 100; attempt++) {
+        const { body } = await get(`/executions/${String(id)}`).expect(200);
+        if (body.data.status !== 'running') return body.data;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      throw new Error('La ejecución no terminó');
+    };
+    const oneOff = (overrides: Record<string, unknown> = {}) => ({
+      reason: 'Revisión tras el corte de agua',
+      siteId: 564939,
+      groupId: 595444,
+      checklistId: 7,
+      teamId: plan().Team,
+      targets: [
+        { type: 'asset', id: 1 },
+        { type: 'asset', id: 2 },
+      ],
+      assigneeId: ASSIGNEE,
+      plannedStart: new Date().toISOString(),
+      dueDate: DUE,
+      ...overrides,
+    });
+
+    beforeEach(async () => {
+      await cleanup();
+      process.env.PREVENTIVE_PLANNING_ENABLED = 'true';
+      saved = {};
+      const gateway = mocks.preventivePlanningOpenmaint;
+      gateway.findGroups.mockResolvedValue([
+        { _id: 595444, Code: 'R-SolarThermal' },
+      ]);
+      gateway.findChecklist.mockResolvedValue({ _id: 7 });
+      gateway.findBuildingAssets.mockResolvedValue(
+        [1, 2].map((id) => ({
+          _id: id,
+          _type: 'SolarThermal',
+          Code: String(id),
+          Description: `Colector : H5-${id}`,
+        })),
+      );
+      // openMAINT devuelve el plan tal como se creó.
+      gateway.createCard.mockImplementation(
+        (_sid: string, _class: string, fields: Record<string, unknown>) => {
+          saved = fields;
+          return Promise.resolve(ONE_OFF_ID);
+        },
+      );
+      gateway.findPlan.mockImplementation(() =>
+        Promise.resolve(plan({ _id: ONE_OFF_ID, ...saved })),
+      );
+      gateway.findPlans.mockImplementation(() =>
+        Promise.resolve([plan({ _id: ONE_OFF_ID, ...saved })]),
+      );
+      gateway.createPreventive.mockImplementation(() => Promise.resolve(++seq));
+      mocks.openmaint.getEmployees.mockResolvedValue({
+        data: [{ _id: ASSIGNEE, Team: plan().Team }],
+      });
+      const card = (id: number, ProcessStatus: number) => ({
+        data: {
+          _id: id,
+          Asset:
+            mocks.preventivePlanningOpenmaint.createPreventive.mock.calls[
+              id - 8001
+            ]?.[1]?.Asset,
+          Number: `PM.2026.${id}`,
+          ProcessStatus,
+          _tasklist: [{ _id: 'tarea' }],
+        },
+      });
+      mocks.preventiveOpenmaint.findWithTasklist.mockImplementation(
+        (_sid: string, id: number) =>
+          Promise.resolve(card(id, PM_STATUS_IDS.PLANNING)),
+      );
+      mocks.preventiveOpenmaint.findById.mockImplementation(
+        (_sid: string, id: number) =>
+          Promise.resolve(card(id, PM_STATUS_IDS.ACCEPTANCE)),
+      );
+    });
+
+    afterEach(async () => {
+      delete process.env.PREVENTIVE_PLANNING_ENABLED;
+      const gateway = mocks.preventivePlanningOpenmaint;
+      gateway.findGroups.mockReset().mockResolvedValue([]);
+      gateway.findChecklist.mockReset().mockResolvedValue(null);
+      gateway.findBuildingAssets.mockReset().mockResolvedValue([]);
+      gateway.createCard.mockReset().mockResolvedValue(1);
+      gateway.findPlan.mockReset().mockResolvedValue(null);
+      gateway.findPlans.mockReset().mockResolvedValue([]);
+      gateway.createPreventive.mockReset().mockResolvedValue(1);
+      mocks.openmaint.getEmployees.mockReset().mockResolvedValue({ data: [] });
+      mocks.preventiveOpenmaint.findWithTasklist.mockReset();
+      mocks.preventiveOpenmaint.findById.mockReset();
+      seq = 8000;
+      await cleanup();
+    });
+
+    it('crea un plan oculto de un tramo y sus preventivos; se lista aparte y no se edita', async () => {
+      const { body } = await send('post', '/one-offs', oneOff()).expect(202);
+      const done = await finished(body.data.executionId);
+
+      expect(body.data.planId).toBe(ONE_OFF_ID);
+      expect(done.status).toBe('done');
+      expect(saved).toMatchObject({
+        Name: 'Revisión tras el corte de agua',
+        Active: false,
+        FrequencyUM: FREQUENCY_UNIT_IDS.DAYS,
+        FirstDueExecDate: `${DUE}T12:00:00-05:00`,
+        EndValidityDate: `${DUE}T12:00:00-05:00`,
+      });
+      const [, fields] =
+        mocks.preventivePlanningOpenmaint.createPreventive.mock.calls[0];
+      expect(fields).toMatchObject({
+        ShortDescr: 'Revisión tras el corte de agua',
+        DueExecEndDate: `${DUE}T23:59:00-05:00`,
+      });
+
+      const { body: list } = await get('/one-offs?siteId=564939').expect(200);
+      expect(list.data).toEqual([
+        expect.objectContaining({
+          id: ONE_OFF_ID,
+          progress: expect.objectContaining({ pending: 2, total: 2 }),
+        }),
+      ]);
+      const { body: plans } = await get('/plans?siteId=564939').expect(200);
+      expect(plans.meta.total).toBe(0);
+      await send('put', `/plans/${ONE_OFF_ID}`, { name: 'Otro' }).expect(409);
+    });
+
+    it('400 sin tocar openMAINT si la fecha límite pasó, el inicio es posterior o el responsable es de otro equipo', async () => {
+      const yesterday = new Date(Date.now() - DAY_MS).toISOString();
+      await send(
+        'post',
+        '/one-offs',
+        oneOff({ dueDate: yesterday.slice(0, 10) }),
+      ).expect(400);
+      await send(
+        'post',
+        '/one-offs',
+        oneOff({
+          plannedStart: new Date(Date.now() + 9 * DAY_MS).toISOString(),
+        }),
+      ).expect(400);
+      await send('post', '/one-offs', oneOff({ assigneeId: 61 })).expect(400);
+      expect(
+        mocks.preventivePlanningOpenmaint.createCard,
+      ).not.toHaveBeenCalled();
+    });
+
+    it('si la ejecución no arranca, deshace el plan', async () => {
+      mocks.openmaint.getEmployees
+        .mockResolvedValueOnce({ data: [{ _id: ASSIGNEE, Team: plan().Team }] })
+        .mockRejectedValueOnce(new Error('caído'));
+
+      await send('post', '/one-offs', oneOff()).expect(502);
+
+      expect(mocks.preventivePlanningOpenmaint.deleteCard).toHaveBeenCalledWith(
+        'mock-session-id',
+        'PrevMaintConfig',
+        ONE_OFF_ID,
+      );
+      const [{ count }] = await app
+        .get(DataSource)
+        .query(
+          'SELECT count(*)::int AS count FROM preventive_one_off WHERE config_id = $1',
+          [ONE_OFF_ID],
+        );
+      expect(count).toBe(0);
+    });
+  });
 });

@@ -34,6 +34,7 @@ import {
   CancelExecutionItemDto,
   CreateChecklistDto,
   CreateExecutionDto,
+  CreateOneOffDto,
   CreatePlanDto,
   CreateSkipDto,
   UpdateChecklistDto,
@@ -236,6 +237,36 @@ export class PreventivePlanningController {
   ) {
     await this.authorize(sessionId);
     return this.executions.cancelItem(sessionId, id, itemId, dto.reason);
+  }
+
+  @Post('one-offs')
+  @HttpCode(202)
+  @UseGuards(PreventivePlanningEnabledGuard)
+  @ApiOperation({
+    summary: 'Preventivo puntual: fuera de los planes, en segundo plano',
+    description:
+      'Crea un plan oculto de un solo tramo y sus preventivos; su avance se sigue en `GET /executions/:id`.',
+  })
+  @ApiResponse({ status: 202, description: 'Plan y ejecución guardados' })
+  @ApiResponse({ status: 503, description: 'Planificación apagada' })
+  async createOneOff(
+    @Headers('authorization') sessionId: string,
+    @Body() dto: CreateOneOffDto,
+  ) {
+    const { username } = await this.authorize(sessionId);
+    return this.executions.createOneOff(sessionId, dto, username);
+  }
+
+  @Get('one-offs')
+  @ApiOperation({
+    summary: 'Preventivos puntuales del edificio con algo pendiente o en curso',
+  })
+  async listOneOffs(
+    @Headers('authorization') sessionId: string,
+    @Query(query()) { siteId }: SiteQueryDto,
+  ) {
+    await this.authorize(sessionId);
+    return this.service.listOneOffs(sessionId, siteId);
   }
 
   @Post('plans/:id/skips')
