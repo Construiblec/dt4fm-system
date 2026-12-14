@@ -32,6 +32,8 @@ import { MaintenanceLayout } from "@/modules/supervisor-mantenimiento/layout/Mai
 import { ChecklistsPage as PreventiveChecklistsPage } from "@/modules/planificacion-preventivos/pages/ChecklistsPage";
 import { PlanDetailPage } from "@/modules/planificacion-preventivos/pages/PlanDetailPage";
 import { PlanFormPage } from "@/modules/planificacion-preventivos/pages/PlanFormPage";
+import { ExecutionPage } from "@/modules/planificacion-preventivos/pages/ExecutionPage";
+import { OneOffPage } from "@/modules/planificacion-preventivos/pages/OneOffPage";
 import { PlansPage } from "@/modules/planificacion-preventivos/pages/PlansPage";
 import { TargetHistoryPage } from "@/modules/planificacion-preventivos/pages/TargetHistoryPage";
 import { AuthorizationsListPage } from "@/modules/supervisor-cav/pages/AuthorizationsListPage";
@@ -177,6 +179,14 @@ export const router = createBrowserRouter([
       {
         path: "/supervisor-mantenimiento/planes/nuevo",
         element: <PlanFormPage />,
+      },
+      {
+        path: "/supervisor-mantenimiento/planes/puntual",
+        element: <OneOffPage />,
+      },
+      {
+        path: "/supervisor-mantenimiento/planes/ejecuciones/:id",
+        element: <ExecutionPage />,
       },
       {
         path: "/supervisor-mantenimiento/planes/:id/editar",

@@ -5,6 +5,11 @@ import { redirectToLogin } from "@/shared/auth/returnTo";
 import type {
   Catalogs,
   ChecklistDetail,
+  Execution,
+  ExecutionDetail,
+  ExecutionInput,
+  OneOffInput,
+  SkipInput,
   ChecklistInput,
   ChecklistSummary,
   OneOff,
@@ -24,7 +29,7 @@ const api = axios.create({
 attachSessionRenewal(api, "authorization");
 
 const request = async <T>(
-  method: "get" | "post" | "put",
+  method: "get" | "post" | "put" | "delete",
   path: string,
   { params, data }: { params?: object; data?: unknown } = {},
 ): Promise<T> => {
@@ -97,3 +102,51 @@ export const createPlan = async (data: PlanInput) =>
 
 export const updatePlan = async (id: number, data: PlanUpdate) =>
   (await request<{ data: PlanDetail }>("put", `/plans/${id}`, { data })).data;
+
+export const getExecutions = async (planId: number, period: number) =>
+  (await get<{ data: Execution[] }>(`/plans/${planId}/executions`, { period }))
+    .data;
+
+export const getExecution = async (id: number) =>
+  (await get<{ data: ExecutionDetail }>(`/executions/${id}`)).data;
+
+export const startExecution = async (planId: number, data: ExecutionInput) =>
+  (
+    await request<{ data: ExecutionDetail }>(
+      "post",
+      `/plans/${planId}/executions`,
+      { data },
+    )
+  ).data;
+
+export const retryExecution = async (id: number) =>
+  (await request<{ data: ExecutionDetail }>("post", `/executions/${id}/retry`))
+    .data;
+
+export const cancelExecutionItem = async (
+  id: number,
+  itemId: number,
+  reason: string,
+) =>
+  (
+    await request<{ data: ExecutionDetail }>(
+      "post",
+      `/executions/${id}/items/${itemId}/cancel`,
+      { data: { reason } },
+    )
+  ).data;
+
+export const markNotExecuted = (planId: number, data: SkipInput) =>
+  request<unknown>("post", `/plans/${planId}/skips`, { data });
+
+export const undoNotExecuted = (planId: number, skipId: number) =>
+  request<unknown>("delete", `/plans/${planId}/skips/${skipId}`);
+
+export const createOneOff = async (data: OneOffInput) =>
+  (
+    await request<{ data: { planId: number; executionId: number } }>(
+      "post",
+      "/one-offs",
+      { data },
+    )
+  ).data;

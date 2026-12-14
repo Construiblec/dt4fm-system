@@ -5,7 +5,8 @@ import {
   useParams,
   useSearchParams,
 } from "react-router-dom";
-import { Pencil } from "lucide-react";
+import { Pencil, Plus } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   Button,
   Card,
@@ -21,12 +22,31 @@ import {
   TH,
 } from "@/modules/coordinador/components/ui";
 import { cx } from "@/modules/coordinador/components/uiUtils";
-import { formatDayMonthYear } from "@/shared/utils/dateUtils";
-import { usePlan, usePlanTargets } from "../hooks/usePlanning";
-import { PLANS_PATH, editPlanPath, historyPath } from "../routes";
-import type { Period, TargetStatus } from "../types";
+import { getApiErrorMessage } from "@/modules/supervisor-mantenimiento/services/maintenanceSupervisionService";
 import {
+  formatDayMonthYear,
+  formatDayMonthYearTime,
+} from "@/shared/utils/dateUtils";
+import { CreatePreventivesDrawer } from "../components/CreatePreventivesDrawer";
+import { MarkNotExecutedDrawer } from "../components/MarkNotExecutedDrawer";
+import {
+  PLANNING_KEY,
+  useExecutions,
+  usePlan,
+  usePlanTargets,
+} from "../hooks/usePlanning";
+import { undoNotExecuted } from "../services/planningService";
+import {
+  PLANS_PATH,
+  editPlanPath,
+  executionPath,
+  historyPath,
+} from "../routes";
+import type { Period, PlanTarget, TargetStatus } from "../types";
+import {
+  EXECUTION_STATUS,
   NOUNS,
+  capitalize,
   STATUS,
   STATUS_ORDER,
   countOf,
@@ -44,7 +64,9 @@ const periodNote = (period: Period) =>
       ? `Este tramo empieza el ${formatDayMonthYear(period.start)}. Sus preventivos se pueden crear desde ahora con un inicio previsto dentro del tramo.`
       : null;
 
-const capitalize = (text: string) => text[0].toUpperCase() + text.slice(1);
+/** Lo pendiente o vencido se puede elegir: para crear su preventivo o marcarlo. */
+const canPick = (target: PlanTarget) =>
+  target.status === "pending" || target.status === "overdue";
 
 export const PlanDetailPage = () => {
   const id = Number(useParams().id);
@@ -58,6 +80,12 @@ export const PlanDetailPage = () => {
   );
   const [status, setStatus] = useState<TargetStatus | "all">("all");
   const [floor, setFloor] = useState("all");
+  const [selected, setSelected] = useState<Set<number>>(new Set());
+  const [dialog, setDialog] = useState<"create" | "mark" | null>(null);
+  const [undoing, setUndoing] = useState<number | null>(null);
+  const [undoError, setUndoError] = useState<string | null>(null);
+  const queryClient = useQueryClient();
+  const executions = useExecutions(id, targets.data?.period.index);
 
   if (plan.isError) {
     return <ErrorState onRetry={() => void plan.refetch()} />;
@@ -76,10 +104,35 @@ export const PlanDetailPage = () => {
   );
   const rows = byFloor.filter((t) => status === "all" || t.status === status);
   const note = period ? periodNote(period) : null;
+  const selectable = byFloor.filter(canPick);
+  const chosen = (data?.targets ?? []).filter(
+    (t) => selected.has(t.id) && canPick(t),
+  );
 
   const pickPeriod = (index: number) => {
     setStatus("all");
+    setSelected(new Set());
     setParams({ tramo: String(index) });
+  };
+
+  const toggle = (targetId: number) => {
+    const next = new Set(selected);
+    if (next.has(targetId)) next.delete(targetId);
+    else next.add(targetId);
+    setSelected(next);
+  };
+
+  const undo = async (skipId: number) => {
+    setUndoing(skipId);
+    setUndoError(null);
+    try {
+      await undoNotExecuted(id, skipId);
+      await queryClient.invalidateQueries({ queryKey: PLANNING_KEY });
+    } catch (err) {
+      setUndoError(getApiErrorMessage(err, "No se pudo deshacer."));
+    } finally {
+      setUndoing(null);
+    }
   };
 
   return (
@@ -208,6 +261,54 @@ export const PlanDetailPage = () => {
             <InlineAlert tone="neutral">{note}</InlineAlert>
           </div>
         ) : null}
+        {undoError ? (
+          <div className="px-5 pt-4">
+            <InlineAlert tone="error">{undoError}</InlineAlert>
+          </div>
+        ) : null}
+        {period && data?.targets.some(canPick) ? (
+          <div className="mx-5 mt-4 flex flex-wrap items-center gap-3 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3">
+            <div className="min-w-0 flex-1 basis-64">
+              <p className="text-sm font-semibold text-slate-900">
+                {chosen.length === 0
+                  ? "Nada elegido todavía"
+                  : `${chosen.length} ${chosen.length === 1 ? "elegido" : "elegidos"}`}
+              </p>
+              <p className="text-xs text-slate-600">
+                {period.hasEnded
+                  ? "Elige los vencidos que no se hicieron y márcalos como no ejecutados, con su motivo."
+                  : `Elige ${NOUNS[type].many} y crea sus preventivos, o marca como no ejecutados los que no se harán.`}
+              </p>
+            </div>
+            <Button
+              size="sm"
+              disabled={selectable.length === 0}
+              onClick={() => setSelected(new Set(selectable.map((t) => t.id)))}
+            >
+              {period.hasEnded
+                ? "Elegir los vencidos"
+                : "Elegir los pendientes"}
+            </Button>
+            <Button
+              size="sm"
+              disabled={chosen.length === 0}
+              onClick={() => setDialog("mark")}
+            >
+              Marcar como no ejecutado
+            </Button>
+            {!period.hasEnded ? (
+              <Button
+                size="sm"
+                variant="primary"
+                icon={Plus}
+                disabled={chosen.length === 0}
+                onClick={() => setDialog("create")}
+              >
+                Crear preventivos
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
         {targets.isError ? (
           <ErrorState onRetry={() => void targets.refetch()} />
         ) : !data ? (
@@ -221,6 +322,9 @@ export const PlanDetailPage = () => {
             <table className="w-full min-w-[820px] text-sm">
               <thead className="border-b border-slate-100 bg-slate-50">
                 <tr>
+                  <th scope="col" className={TH}>
+                    <span className="sr-only">Elegir</span>
+                  </th>
                   <th scope="col" className={TH}>
                     {capitalize(NOUNS[type].one)}
                   </th>
@@ -241,6 +345,17 @@ export const PlanDetailPage = () => {
               <tbody className="divide-y divide-slate-100">
                 {rows.map((target) => (
                   <tr key={target.id}>
+                    <td className={`${TD} w-12`}>
+                      {canPick(target) ? (
+                        <input
+                          type="checkbox"
+                          aria-label={`Elegir ${target.name}`}
+                          checked={selected.has(target.id)}
+                          onChange={() => toggle(target.id)}
+                          className="h-5 w-5 accent-brand"
+                        />
+                      ) : null}
+                    </td>
                     <th scope="row" className={`${TD} text-left font-normal`}>
                       <p className="font-semibold">{target.name}</p>
                       {target.floor ? (
@@ -259,12 +374,29 @@ export const PlanDetailPage = () => {
                       {targetDetail(target, data.period)}
                     </td>
                     <td className={TD}>
-                      <Link
-                        to={historyPath(target.type, target.id)}
-                        className="font-semibold text-brand hover:underline"
-                      >
-                        Historial
-                      </Link>
+                      <div className="flex flex-wrap items-center gap-x-4">
+                        {target.status === "not_executed" && target.skip ? (
+                          <button
+                            type="button"
+                            disabled={undoing === target.skip.id}
+                            onClick={() =>
+                              target.skip && void undo(target.skip.id)
+                            }
+                            className={cx(
+                              "font-semibold text-brand hover:underline disabled:opacity-50",
+                              FOCUS,
+                            )}
+                          >
+                            Deshacer
+                          </button>
+                        ) : null}
+                        <Link
+                          to={historyPath(target.type, target.id)}
+                          className="font-semibold text-brand hover:underline"
+                        >
+                          Historial
+                        </Link>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -273,6 +405,64 @@ export const PlanDetailPage = () => {
           </div>
         )}
       </Card>
+
+      {executions.data && executions.data.length > 0 ? (
+        <Card title="Preventivos creados en este tramo" bodyClass="">
+          <ul className="divide-y divide-slate-100">
+            {executions.data.map((execution) => (
+              <li
+                key={execution.id}
+                className="flex flex-wrap items-center gap-x-4 gap-y-1 px-5 py-3 text-sm"
+              >
+                <span className="font-semibold">
+                  {formatDayMonthYearTime(execution.createdAt)}
+                </span>
+                <span className="min-w-0 flex-1 text-slate-600">
+                  {execution.createdBy}
+                </span>
+                <span className="text-slate-700">
+                  {execution.summary.assigned} de {execution.summary.total}{" "}
+                  creados
+                </span>
+                <Chip tone={EXECUTION_STATUS[execution.status].tone}>
+                  {EXECUTION_STATUS[execution.status].label}
+                </Chip>
+                <Link
+                  to={executionPath(execution.id)}
+                  className="font-semibold text-brand hover:underline"
+                >
+                  Ver
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      ) : null}
+
+      {dialog === "create" && period ? (
+        <CreatePreventivesDrawer
+          plan={p}
+          period={period}
+          type={type}
+          targets={chosen}
+          onClose={() => setDialog(null)}
+          onCreated={(executionId) => navigate(executionPath(executionId))}
+        />
+      ) : null}
+      {dialog === "mark" && period ? (
+        <MarkNotExecutedDrawer
+          planId={p.id}
+          planName={p.name}
+          period={period}
+          type={type}
+          targets={chosen}
+          onClose={() => setDialog(null)}
+          onDone={() => {
+            setDialog(null);
+            setSelected(new Set());
+          }}
+        />
+      ) : null}
     </>
   );
 };

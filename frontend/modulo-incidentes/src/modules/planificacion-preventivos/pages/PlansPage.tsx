@@ -1,5 +1,5 @@
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { CalendarRange, Plus } from "lucide-react";
+import { CalendarRange, Plus, Wrench } from "lucide-react";
 import {
   Button,
   Card,
@@ -14,7 +14,7 @@ import {
 import { todayYmd } from "@/modules/coordinador/domain/dates";
 import { formatDayMonthYear } from "@/shared/utils/dateUtils";
 import { useBuildings, useOneOffs, usePlans } from "../hooks/usePlanning";
-import { newPlanPath, planPath } from "../routes";
+import { ONE_OFF_PATH, newPlanPath, planPath } from "../routes";
 import type { PlanListItem, StatusCounts } from "../types";
 import {
   countOf,
@@ -87,13 +87,25 @@ export const PlansPage = () => {
         title="Planes preventivos"
         subtitle="Primero creas el plan con su checklist y sus tramos. Después, en cada tramo, eliges los equipos, unidades o áreas comunales y creas sus preventivos."
         actions={
-          <Button
-            variant="primary"
-            icon={Plus}
-            onClick={() => navigate(newPlanPath(siteId))}
-          >
-            Nuevo plan
-          </Button>
+          <>
+            <Button
+              icon={Wrench}
+              onClick={() =>
+                navigate(
+                  `${ONE_OFF_PATH}${siteId ? `?edificio=${siteId}` : ""}`,
+                )
+              }
+            >
+              Preventivo puntual
+            </Button>
+            <Button
+              variant="primary"
+              icon={Plus}
+              onClick={() => navigate(newPlanPath(siteId))}
+            >
+              Nuevo plan
+            </Button>
+          </>
         }
       />
 
@@ -250,7 +262,21 @@ export const PlansPage = () => {
         ) : null}
       </Card>
 
-      <Card title="Preventivos puntuales abiertos" bodyClass="">
+      <Card
+        title="Preventivos puntuales abiertos"
+        bodyClass=""
+        actions={
+          <Button
+            size="sm"
+            icon={Plus}
+            onClick={() =>
+              navigate(`${ONE_OFF_PATH}${siteId ? `?edificio=${siteId}` : ""}`)
+            }
+          >
+            Crear uno
+          </Button>
+        }
+      >
         {oneOffs.isError ? (
           <ErrorState onRetry={() => void oneOffs.refetch()} />
         ) : !oneOffs.data ? (

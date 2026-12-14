@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Period, PlanTarget } from "../types";
 import {
   countOf,
+  defaultStart,
   endsIn,
   frequencyText,
   kindLabel,
@@ -50,6 +51,18 @@ describe("labels", () => {
     expect(kindLabel("posneg")).toBe("Correcto / Incorrecto");
     expect(kindLabel("date")).toBe("Fecha");
     expect(kindLabel(null)).toBe("Otro tipo");
+  });
+
+  it("inicio previsto por defecto: dentro del tramo", () => {
+    const now = new Date(2026, 11, 14, 10, 30);
+    expect(defaultStart("2026-12-01", "2026-12-14", now)).toEqual({
+      fecha: "2026-12-14",
+      hora: "11:00",
+    });
+    expect(defaultStart("2027-01-01", "2026-12-14", now)).toEqual({
+      fecha: "2027-01-01",
+      hora: "08:00",
+    });
   });
 
   it("singular y plural de lo que atiende", () => {

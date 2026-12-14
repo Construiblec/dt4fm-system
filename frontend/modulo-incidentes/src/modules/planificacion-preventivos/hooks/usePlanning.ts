@@ -3,8 +3,11 @@ import {
   getBuildingLocations,
   getBuildings,
 } from "@/modules/incidentes/services/buildingsService";
+import { listAssignees } from "@/modules/supervisor-mantenimiento/services/maintenanceSupervisionService";
 import {
   getCatalogs,
+  getExecution,
+  getExecutions,
   getChecklist,
   getChecklists,
   getOneOffs,
@@ -38,10 +41,11 @@ export const useOneOffs = (siteId: number | null) =>
     enabled: siteId !== null,
   });
 
-export const usePlan = (id: number) =>
+export const usePlan = (id: number, enabled = true) =>
   useQuery({
     queryKey: [...PLANNING_KEY, "plan", id],
     queryFn: () => getPlan(id),
+    enabled,
   });
 
 export const usePlanTargets = (id: number, period: number | undefined) =>
@@ -83,4 +87,29 @@ export const useChecklist = (id: number | null) =>
     queryKey: [...PLANNING_KEY, "checklist", id],
     queryFn: () => getChecklist(id as number),
     enabled: id !== null,
+  });
+
+export const useExecutions = (planId: number, period: number | undefined) =>
+  useQuery({
+    queryKey: [...PLANNING_KEY, "plan", planId, "executions", period],
+    queryFn: () => getExecutions(planId, period as number),
+    enabled: period !== undefined,
+  });
+
+/** Mientras crea preventivos, se relee sola cada 2 s. */
+export const useExecution = (id: number) =>
+  useQuery({
+    queryKey: [...PLANNING_KEY, "execution", id],
+    queryFn: () => getExecution(id),
+    refetchInterval: (query) =>
+      query.state.data?.status === "running" ? 2_000 : false,
+  });
+
+/** Personas del equipo de trabajo, para elegir al responsable. */
+export const useTeamMembers = (teamId: number | null | undefined) =>
+  useQuery({
+    queryKey: [...PLANNING_KEY, "team", teamId],
+    queryFn: async () => (await listAssignees(teamId as number)).data,
+    enabled: teamId != null,
+    staleTime: 5 * 60_000,
   });

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import {
   Link,
   useNavigate,
@@ -6,7 +6,6 @@ import {
   useSearchParams,
 } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import { Plus } from "lucide-react";
 import {
   Button,
   Card,
@@ -24,13 +23,13 @@ import { DateField } from "@/shared/components/DateField";
 import { formatDayMonthYear } from "@/shared/utils/dateUtils";
 import {
   PLANNING_KEY,
-  useBuildingLocations,
   useBuildings,
-  useCatalogs,
   useChecklists,
   usePlan,
   usePlanTargets,
 } from "../hooks/usePlanning";
+import { TargetPicker } from "../components/TargetPicker";
+import { useCandidates } from "../hooks/useCandidates";
 import { CHECKLISTS_PATH, PLANS_PATH, planPath } from "../routes";
 import { createPlan, updatePlan } from "../services/planningService";
 import type {
@@ -53,13 +52,6 @@ import {
   isDate,
   type Schedule,
 } from "../utils/schedule";
-
-type Candidate = {
-  id: number;
-  name: string;
-  sub: string | null;
-  inGroup: boolean;
-};
 
 const TYPE_OPTIONS: { value: TargetType; label: string }[] = [
   { value: "asset", label: "Equipos de un grupo" },
@@ -119,64 +111,12 @@ const PlanForm = ({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const catalogs = useCatalogs(siteId);
   const checklists = useChecklists();
-  const locations = useBuildingLocations(siteId, kind !== "asset");
-
-  const spaceGroup = catalogs.data?.spaceGroups.find(
-    (g) => g.targetType === kind,
-  );
+  const picker = useCandidates({ siteId, kind, groupId });
+  const { catalogs, spaceGroup } = picker;
   const effectiveGroupId =
     kind === "asset" ? groupId : (spaceGroup?.id ?? null);
-
-  const candidates = useMemo<Candidate[]>(() => {
-    if (kind === "asset") {
-      const assets = catalogs.data?.assets ?? [];
-      const classes = new Set(
-        assets.filter((a) => a.groupId === groupId).map((a) => a.className),
-      );
-      return assets
-        .filter((a) => classes.has(a.className))
-        .map((a) => ({
-          id: a.id,
-          name: a.name,
-          sub: a.groupId === groupId ? null : "Fuera del grupo",
-          inGroup: a.groupId === groupId,
-        }))
-        .sort((a, b) => Number(b.inGroup) - Number(a.inGroup));
-    }
-    const wanted = kind === "unit" ? "Unit" : "CommonArea";
-    const data = locations.data;
-    if (!data) return [];
-    return [
-      ...data.floors.flatMap((floor) =>
-        floor.areas.map((area) => ({ area, floor: floor.label })),
-      ),
-      ...data.unassignedAreas.map((area) => ({ area, floor: null })),
-    ]
-      .filter(({ area }) => area.kind === wanted)
-      .map(({ area, floor }) => ({
-        id: area.id,
-        name: area.label,
-        sub: floor,
-        inGroup: true,
-      }));
-  }, [kind, groupId, catalogs.data, locations.data]);
-
-  const defaults = candidates.filter((c) => c.inGroup).map((c) => c.id);
-  const selected = new Set(picked ?? defaults);
-  const toggle = (id: number) => {
-    const next = new Set(selected);
-    if (next.has(id)) next.delete(id);
-    else next.add(id);
-    setPicked([...next]);
-  };
-  const systems = (catalogs.data?.systems ?? [])
-    .map((system) => ({
-      ...system,
-      ids: system.assetIds.filter((id) => candidates.some((c) => c.id === id)),
-    }))
-    .filter((system) => kind === "asset" && system.ids.length > 0);
+  const selected = new Set(picked ?? picker.defaults);
 
   let schedule: Schedule | null = null;
   let scheduleError: string | null = null;
@@ -410,88 +350,14 @@ const PlanForm = ({
             </div>
           </Card>
 
-          <Card
+          <TargetPicker
             title={`${NOUNS[kind].many[0].toUpperCase()}${NOUNS[kind].many.slice(1)} del plan`}
-            subtitle={`${selected.size} de ${candidates.length} elegidos`}
-            actions={
-              candidates.length > 0 ? (
-                <>
-                  <Button
-                    size="sm"
-                    onClick={() => setPicked(candidates.map((c) => c.id))}
-                  >
-                    Marcar todos
-                  </Button>
-                  <Button size="sm" onClick={() => setPicked([])}>
-                    Quitar todos
-                  </Button>
-                </>
-              ) : null
-            }
-          >
-            {kind === "asset" && !groupId ? (
-              <p className="text-sm text-slate-500">
-                Elige primero el grupo de equipos.
-              </p>
-            ) : (kind === "asset" ? !catalogs.data : !locations.data) ? (
-              <Skeleton rows={3} />
-            ) : candidates.length === 0 ? (
-              <p className="text-sm text-slate-500">
-                No hay {NOUNS[kind].many} para elegir en este edificio.
-              </p>
-            ) : (
-              <div className="space-y-3">
-                {systems.length > 0 ? (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-sm text-slate-600">
-                      Agregar los de un sistema:
-                    </span>
-                    {systems.map((system) => (
-                      <Button
-                        key={system.id}
-                        size="sm"
-                        variant="subtle"
-                        icon={Plus}
-                        onClick={() =>
-                          setPicked([...new Set([...selected, ...system.ids])])
-                        }
-                      >
-                        {system.name} ({system.ids.length})
-                      </Button>
-                    ))}
-                  </div>
-                ) : null}
-                <ul className="grid gap-1 sm:grid-cols-2 2xl:grid-cols-3">
-                  {candidates.map((c) => (
-                    <li key={c.id}>
-                      <label className="flex min-h-11 cursor-pointer items-center gap-3 rounded-lg px-2 hover:bg-slate-50">
-                        <input
-                          type="checkbox"
-                          checked={selected.has(c.id)}
-                          onChange={() => toggle(c.id)}
-                          className="h-5 w-5 accent-brand"
-                        />
-                        <span className="min-w-0 text-sm">
-                          <span className="font-semibold">{c.name}</span>
-                          {c.sub ? (
-                            <span className="block text-xs text-slate-500">
-                              {c.sub}
-                            </span>
-                          ) : null}
-                        </span>
-                      </label>
-                    </li>
-                  ))}
-                </ul>
-                {kind === "asset" ? (
-                  <p className="text-xs text-slate-500">
-                    Se listan los equipos del mismo tipo que los del grupo:
-                    todos los del plan comparten el checklist.
-                  </p>
-                ) : null}
-              </div>
-            )}
-          </Card>
+            kind={kind}
+            groupId={groupId}
+            picker={picker}
+            selected={selected}
+            onChange={setPicked}
+          />
 
           <Card title="Cada cuánto">
             {plan ? (

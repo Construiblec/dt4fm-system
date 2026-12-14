@@ -172,3 +172,74 @@ export type PlanInput = {
 export type PlanUpdate = Partial<
   Pick<PlanInput, "name" | "teamId" | "endDate" | "targets">
 >;
+
+export type ExecutionStatus = "running" | "done" | "partial" | "stopped";
+
+export type ExecutionItemStatus =
+  | "pending"
+  | "creating"
+  | "assigned"
+  | "duplicate"
+  | "failed"
+  | "interrupted"
+  | "canceled";
+
+export type ExecutionSummary = Record<ExecutionItemStatus, number> & {
+  total: number;
+};
+
+export type Execution = {
+  id: number;
+  periodEnd: string;
+  assigneeId: number;
+  plannedStart: string;
+  notes: string | null;
+  status: ExecutionStatus;
+  error: string | null;
+  createdBy: string;
+  createdAt: string;
+  finishedAt: string | null;
+  summary: ExecutionSummary;
+};
+
+export type ExecutionItem = {
+  id: number;
+  type: TargetType;
+  targetId: number;
+  name: string;
+  preventive: { id: number; number: string | null } | null;
+  status: ExecutionItemStatus;
+  error: string | null;
+};
+
+export type ExecutionDetail = Execution & {
+  plan: { id: number; targetType: TargetType };
+  items: ExecutionItem[];
+};
+
+export type ExecutionInput = {
+  targets: TargetRef[];
+  assigneeId: number;
+  plannedStart: string;
+  notes?: string;
+};
+
+export type SkipInput = {
+  period: number;
+  targets: TargetRef[];
+  reason: SkipReason;
+  notes?: string;
+};
+
+export type OneOffInput = {
+  reason: string;
+  siteId: number;
+  groupId: number;
+  checklistId: number;
+  teamId: number;
+  targets: TargetRef[];
+  assigneeId: number;
+  plannedStart: string;
+  dueDate: string;
+  notes?: string;
+};

@@ -14,3 +14,7 @@ export const newPlanPath = (siteId?: number | null) =>
   `${PLANS_PATH}/nuevo${siteId ? `?edificio=${siteId}` : ""}`;
 
 export const editPlanPath = (id: number) => `${PLANS_PATH}/${id}/editar`;
+
+export const executionPath = (id: number) => `${PLANS_PATH}/ejecuciones/${id}`;
+
+export const ONE_OFF_PATH = `${PLANS_PATH}/puntual`;

@@ -2,6 +2,8 @@ import { diffDays } from "@/modules/coordinador/domain/dates";
 import { formatDayMonthYear } from "@/shared/utils/dateUtils";
 import type {
   ActivityKind,
+  ExecutionItemStatus,
+  ExecutionStatus,
   FrequencyUnit,
   Period,
   PlanSummary,
@@ -140,3 +142,42 @@ export const KIND_LABELS: Record<string, string> = {
 
 export const kindLabel = (kind: string | null) =>
   (kind && KIND_LABELS[kind]) || "Otro tipo";
+
+export const ITEM_STATUS: Record<
+  ExecutionItemStatus,
+  { label: string; tone: "emerald" | "blue" | "slate" | "red" | "amber" }
+> = {
+  pending: { label: "En cola", tone: "slate" },
+  creating: { label: "Creando", tone: "blue" },
+  assigned: { label: "Creado", tone: "emerald" },
+  duplicate: { label: "Ya tenía preventivo", tone: "slate" },
+  failed: { label: "No se creó", tone: "red" },
+  interrupted: { label: "Interrumpido", tone: "amber" },
+  canceled: { label: "Cancelado", tone: "slate" },
+};
+
+/** Inicio previsto por defecto: hoy a la hora siguiente, o el primer día del tramo a las 08:00. */
+export const defaultStart = (
+  periodStart: string,
+  today: string,
+  now = new Date(),
+) =>
+  periodStart > today
+    ? { fecha: periodStart, hora: "08:00" }
+    : {
+        fecha: today,
+        hora: `${String(Math.min(now.getHours() + 1, 23)).padStart(2, "0")}:00`,
+      };
+
+export const EXECUTION_STATUS: Record<
+  ExecutionStatus,
+  { label: string; tone: "emerald" | "blue" | "red" | "amber" }
+> = {
+  running: { label: "Creando", tone: "blue" },
+  done: { label: "Terminada", tone: "emerald" },
+  partial: { label: "Con fallos", tone: "amber" },
+  stopped: { label: "Detenida", tone: "red" },
+};
+
+export const capitalize = (text: string) =>
+  text ? text[0].toUpperCase() + text.slice(1) : text;
