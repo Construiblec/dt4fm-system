@@ -28,6 +28,10 @@ import { AsistenteSLDashboardPage } from "@/modules/asistente-sl/pages/Asistente
 import { AsistenteSLTaskDetailPage } from "@/modules/asistente-sl/pages/AsistenteSLTaskDetailPage";
 import { MaintenanceSupervisorDashboardPage } from "@/modules/supervisor-mantenimiento/pages/MaintenanceSupervisorDashboardPage";
 import { MaintenanceSupervisorDetailPage } from "@/modules/supervisor-mantenimiento/pages/MaintenanceSupervisorDetailPage";
+import { MaintenanceLayout } from "@/modules/supervisor-mantenimiento/layout/MaintenanceLayout";
+import { PlanDetailPage } from "@/modules/planificacion-preventivos/pages/PlanDetailPage";
+import { PlansPage } from "@/modules/planificacion-preventivos/pages/PlansPage";
+import { TargetHistoryPage } from "@/modules/planificacion-preventivos/pages/TargetHistoryPage";
 import { AuthorizationsListPage } from "@/modules/supervisor-cav/pages/AuthorizationsListPage";
 import { AuthorizationDetailPage } from "@/modules/supervisor-cav/pages/AuthorizationDetailPage";
 import { RemoteDoorsPage } from "@/modules/supervisor-cav/pages/RemoteDoorsPage";
@@ -154,13 +158,29 @@ export const router = createBrowserRouter([
     ],
   },
   // ── Supervisión de mantenimiento ──────────────────────────────────────────
+  // Panel y planificación: escritorio, como la coordinación. El detalle y la
+  // asignación siguen en la columna de móvil.
   {
-    path: "/supervisor-mantenimiento",
     element: (
       <RequireRole roles={["SupervisorMantenimiento", "SuperUser"]}>
-        <MaintenanceSupervisorDashboardPage />
+        <MaintenanceLayout />
       </RequireRole>
     ),
+    children: [
+      {
+        path: "/supervisor-mantenimiento",
+        element: <MaintenanceSupervisorDashboardPage />,
+      },
+      { path: "/supervisor-mantenimiento/planes", element: <PlansPage /> },
+      {
+        path: "/supervisor-mantenimiento/planes/:id",
+        element: <PlanDetailPage />,
+      },
+      {
+        path: "/supervisor-mantenimiento/planes/historial/:type/:id",
+        element: <TargetHistoryPage />,
+      },
+    ],
   },
   {
     path: "/supervisor-mantenimiento/corrective/:id/asignar",

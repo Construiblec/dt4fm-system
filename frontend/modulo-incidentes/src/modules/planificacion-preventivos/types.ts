@@ -1,0 +1,101 @@
+/** Respuestas de `/preventive-planning`, tal como las da el backend. */
+
+export type TargetType = "asset" | "unit" | "common_area";
+
+export type TargetStatus =
+  "done" | "in_progress" | "not_executed" | "pending" | "overdue";
+
+export type StatusCounts = Record<TargetStatus, number> & { total: number };
+
+export type Ref = { id: number; name: string };
+
+export type FrequencyUnit = "days" | "weeks" | "months" | "years";
+
+export type Period = {
+  index: number;
+  start: string;
+  end: string;
+  isCurrent: boolean;
+  hasEnded: boolean;
+};
+
+export type PlanSummary = {
+  id: number;
+  code: string | null;
+  name: string;
+  building: Ref | null;
+  group: (Ref & { targetType: TargetType }) | null;
+  checklist: Ref | null;
+  team: Ref | null;
+  frequency: { every: number; unit: FrequencyUnit } | null;
+  startDate: string | null;
+  endDate: string | null;
+  periodCount: number | null;
+  keepsManual: boolean;
+};
+
+export type PlanListItem = PlanSummary & {
+  currentPeriod: (Period & { progress: StatusCounts }) | null;
+  overdue: { count: number; period: Period } | null;
+};
+
+export type PlanList = {
+  data: PlanListItem[];
+  meta: { total: number; activePlans: number; overdue: number };
+};
+
+export type PlanDetail = PlanSummary & {
+  periods: (Period & { progress: StatusCounts })[];
+};
+
+export type Preventive = {
+  id: number;
+  number: string | null;
+  status: string | null;
+  statusLabel: string | null;
+  plan: Ref | null;
+  assignee: Ref | null;
+  dueDate: string | null;
+  execEndDate: string | null;
+};
+
+export type SkipReason = "occupied" | "no_access" | "other";
+
+export type Skip = {
+  id: number;
+  reason: SkipReason;
+  notes: string | null;
+  createdBy: string;
+  createdAt: string;
+};
+
+export type PlanTarget = {
+  type: TargetType;
+  id: number;
+  code: string | null;
+  name: string;
+  floor: string | null;
+  status: TargetStatus;
+  preventive: Preventive | null;
+  skip: Skip | null;
+};
+
+export type PlanTargets = {
+  plan: { id: number; name: string; targetType: TargetType };
+  period: Period;
+  summary: StatusCounts;
+  targets: PlanTarget[];
+};
+
+export type OneOff = PlanSummary & {
+  period: Period | null;
+  progress: StatusCounts | null;
+  createdBy: string;
+  createdAt: string;
+};
+
+export type TargetHistory = {
+  target: { type: TargetType; id: number; code: string | null; name: string };
+  lastDoneAt: string | null;
+  preventives: Preventive[];
+};
