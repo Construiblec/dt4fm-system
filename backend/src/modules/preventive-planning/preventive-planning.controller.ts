@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   ForbiddenException,
   Get,
   Headers,
@@ -34,6 +35,7 @@ import {
   CreateChecklistDto,
   CreateExecutionDto,
   CreatePlanDto,
+  CreateSkipDto,
   UpdateChecklistDto,
   UpdatePlanDto,
 } from './dto/planning-writes.dto';
@@ -234,6 +236,41 @@ export class PreventivePlanningController {
   ) {
     await this.authorize(sessionId);
     return this.executions.cancelItem(sessionId, id, itemId, dto.reason);
+  }
+
+  @Post('plans/:id/skips')
+  @UseGuards(PreventivePlanningEnabledGuard)
+  @ApiOperation({
+    summary: 'Marca activos o espacios de un tramo como no ejecutados',
+    description: 'Sin crear preventivo; solo los pendientes o vencidos.',
+  })
+  @ApiResponse({ status: 201, description: 'Marcados' })
+  @ApiResponse({
+    status: 409,
+    description: 'Ya realizados, en curso o marcados',
+  })
+  @ApiResponse({ status: 503, description: 'Planificación apagada' })
+  async markNotExecuted(
+    @Headers('authorization') sessionId: string,
+    @Param('id', PositiveIntPipe) id: number,
+    @Body() dto: CreateSkipDto,
+  ) {
+    const { username } = await this.authorize(sessionId);
+    return this.service.markNotExecuted(sessionId, id, dto, username);
+  }
+
+  @Delete('plans/:id/skips/:skipId')
+  @UseGuards(PreventivePlanningEnabledGuard)
+  @ApiOperation({ summary: 'Deshace un «no ejecutado»' })
+  @ApiResponse({ status: 404, description: 'No existe o ya se quitó' })
+  @ApiResponse({ status: 503, description: 'Planificación apagada' })
+  async undoNotExecuted(
+    @Headers('authorization') sessionId: string,
+    @Param('id', PositiveIntPipe) id: number,
+    @Param('skipId', PositiveIntPipe) skipId: number,
+  ) {
+    const { username } = await this.authorize(sessionId);
+    return this.service.undoNotExecuted(sessionId, id, skipId, username);
   }
 
   @Get('plans')

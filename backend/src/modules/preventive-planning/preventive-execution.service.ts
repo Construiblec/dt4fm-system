@@ -10,7 +10,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, QueryFailedError, Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 import { ReadLimiter } from '../../common/integrations/read-limiter';
 import { upstreamStatus } from '../../common/integrations/upstream.util';
 import { describeError } from '../../common/logging/describe-error.util';
@@ -23,9 +23,11 @@ import {
   PM_STATUS_IDS,
 } from '../preventive-maintenance/constants/preventive-maint.constants';
 import {
+  preventiveEquipmentName,
   preventiveTarget,
   type PreventiveTargetType,
 } from '../preventive-maintenance/utils/preventive-target.util';
+import { PushDispatchService } from '../push-notifications/push-dispatch.service';
 import type { CreateExecutionDto } from './dto/planning-writes.dto';
 import {
   type ExecutionStatus,
@@ -44,6 +46,7 @@ import { PreventivePlanningService } from './preventive-planning.service';
 import { type LocalDate, toLocalDate } from './utils/local-date.util';
 import { periodContaining } from './utils/plan-periods.util';
 import { listedIn } from './utils/target-status.util';
+import { isUniqueViolation } from './utils/unique-violation.util';
 
 /** Preventivos que se crean a la vez dentro de una ejecución. */
 const EXECUTION_CONCURRENCY = 3;
@@ -96,11 +99,12 @@ const itemError = (error: unknown): string => {
   return error instanceof Error ? error.message : 'Error desconocido';
 };
 
-const isUniqueViolation = (error: unknown) =>
-  error instanceof QueryFailedError &&
-  (error.driverError as { code?: string } | undefined)?.code === '23505';
-
-type RunState = { checklistChecked: boolean; stop: string | null };
+type RunState = {
+  checklistChecked: boolean;
+  stop: string | null;
+  /** Lo asignado en esta pasada, para un solo aviso al responsable. */
+  assigned: { pmId: number; name: string | null }[];
+};
 
 /** «Crear preventivos»: un preventivo por activo o espacio, en segundo plano. */
 @Injectable()
@@ -116,6 +120,7 @@ export class PreventiveExecutionService implements OnApplicationBootstrap {
     private readonly executions: Repository<PreventiveExecution>,
     @InjectRepository(PreventiveExecutionItem)
     private readonly items: Repository<PreventiveExecutionItem>,
+    private readonly push: PushDispatchService,
   ) {}
 
   /**
@@ -463,7 +468,11 @@ export class PreventiveExecutionService implements OnApplicationBootstrap {
       where: { executionId, status: 'pending' },
       order: { id: 'ASC' },
     });
-    const state: RunState = { checklistChecked: false, stop: null };
+    const state: RunState = {
+      checklistChecked: false,
+      stop: null,
+      assigned: [],
+    };
     // openMAINT no copia del plan su edificio, equipo, grupo ni título: van al crear.
     const plan = pending.length
       ? await this.gateway.findPlan(sessionId, Number(execution.configId))
@@ -490,6 +499,7 @@ export class PreventiveExecutionService implements OnApplicationBootstrap {
         { status: 'failed', error: state.stop, updatedAt: new Date() },
       );
     }
+    this.notifyAssigned(execution, plan, state.assigned);
     const items = await this.items.find({ where: { executionId } });
     const incomplete = items.some((item) =>
       ['failed', 'interrupted'].includes(item.status),
@@ -502,6 +512,32 @@ export class PreventiveExecutionService implements OnApplicationBootstrap {
         finishedAt: new Date(),
       },
     );
+  }
+
+  /** Un aviso por pasada, no uno por preventivo. Fire-and-forget: nunca cambia el resultado. */
+  private notifyAssigned(
+    execution: PreventiveExecution,
+    plan: PlanCard | null,
+    assigned: RunState['assigned'],
+  ): void {
+    const [first] = assigned;
+    if (!first) return;
+    const assigneeId = Number(execution.assigneeId);
+    const buildingName = plan?._Site_description;
+    void (assigned.length === 1
+      ? this.push.notifyPreventiveAssigned({
+          id: first.pmId,
+          assigneeId,
+          assetName: first.name,
+          buildingName,
+        })
+      : this.push.notifyPreventivesAssigned({
+          id: first.pmId,
+          assigneeId,
+          count: assigned.length,
+          planName: plan?.Name?.trim() || plan?.Code,
+          buildingName,
+        }));
   }
 
   /** Crear (si hace falta), comprobar el activo, asignar y, la primera vez, revisar el checklist. */
@@ -600,6 +636,7 @@ export class PreventiveExecutionService implements OnApplicationBootstrap {
           updatedAt: new Date(),
         },
       );
+      state.assigned.push({ pmId: id, name: preventiveEquipmentName(card) });
     } catch (error) {
       this.logger.warn(
         `Elemento ${item.id} de la ejecución ${execution.id} — ${describeError(error)}`,

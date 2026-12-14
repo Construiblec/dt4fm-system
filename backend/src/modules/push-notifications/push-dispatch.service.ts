@@ -21,6 +21,7 @@ import {
   preventiveAssigned,
   preventivePlanning,
   preventiveResumed,
+  preventivesAssigned,
   preventiveSuspended,
 } from './notification-catalog';
 import { SUPERVISION_PANEL_ROLE as CLEANING_SUPERVISION_PANEL_ROLE } from '../cleaning-tasks/constants/supervision.constants';
@@ -140,6 +141,24 @@ export class PushDispatchService {
       const message = preventiveAssigned({
         id: input.id,
         location: joinLocation(input.assetName, input.buildingName),
+      });
+
+      await this.toEmployee(input.assigneeId, message);
+    });
+  }
+
+  async notifyPreventivesAssigned(input: {
+    id: string | number;
+    assigneeId: number;
+    count: number;
+    planName?: string | null;
+    buildingName?: string | null;
+  }): Promise<void> {
+    await this.safe(async () => {
+      const message = preventivesAssigned({
+        id: input.id,
+        count: input.count,
+        location: joinLocation(input.planName, input.buildingName),
       });
 
       await this.toEmployee(input.assigneeId, message);

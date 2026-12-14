@@ -19,6 +19,10 @@ import {
 import type { ChecklistFieldKind } from '../../preventive-maintenance/constants/checklist.constants';
 import type { PreventiveTargetType } from '../../preventive-maintenance/utils/preventive-target.util';
 import { ACTIVITY_TYPES } from '../constants/planning.constants';
+import {
+  SKIP_REASONS,
+  type SkipReason,
+} from '../entities/preventive-skip.entity';
 import type { FrequencyUnit } from '../utils/plan-periods.util';
 
 const trim = ({ value }: { value: unknown }) =>
@@ -249,6 +253,32 @@ export class CreateExecutionDto {
   plannedStart?: string;
 
   @ApiPropertyOptional({ description: 'Nota para el responsable' })
+  @IsOptional()
+  @Transform(trim)
+  @IsString()
+  @MaxLength(500)
+  notes?: string;
+}
+
+export class CreateSkipDto {
+  @ApiProperty({ description: 'Número de tramo (0 = el primero)' })
+  @IsInt()
+  @Min(0)
+  period!: number;
+
+  @ApiProperty({ type: [TargetRefDto] })
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(MAX_EXECUTION_TARGETS)
+  @ValidateNested({ each: true })
+  @Type(() => TargetRefDto)
+  targets!: TargetRefDto[];
+
+  @ApiProperty({ enum: SKIP_REASONS })
+  @IsIn(SKIP_REASONS)
+  reason!: SkipReason;
+
+  @ApiPropertyOptional({ description: 'Obligatoria con el motivo «other»' })
   @IsOptional()
   @Transform(trim)
   @IsString()

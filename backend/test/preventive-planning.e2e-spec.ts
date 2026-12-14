@@ -407,9 +407,25 @@ describe('PreventivePlanningController (e2e)', () => {
         }),
       );
 
+      // Un solo aviso para los dos.
+      expect(mocks.pushDispatch.notifyPreventivesAssigned).toHaveBeenCalledWith(
+        expect.objectContaining({
+          assigneeId: ASSIGNEE,
+          count: 2,
+          planName: 'Colectores',
+          buildingName: 'R - República',
+        }),
+      );
+      expect(
+        mocks.pushDispatch.notifyPreventiveAssigned,
+      ).not.toHaveBeenCalled();
+
       const again = await start().expect(202);
       const twice = await finished(again.body.data.id);
       expect(twice.summary).toMatchObject({ duplicate: 2, total: 2 });
+      expect(
+        mocks.pushDispatch.notifyPreventivesAssigned,
+      ).toHaveBeenCalledTimes(1);
       expect(
         mocks.preventivePlanningOpenmaint.createPreventive,
       ).toHaveBeenCalledTimes(2);
@@ -444,12 +460,21 @@ describe('PreventivePlanningController (e2e)', () => {
       }).expect(202);
       const first = await finished(body.data.id);
       expect(first.status).toBe('partial');
+      expect(
+        mocks.pushDispatch.notifyPreventiveAssigned,
+      ).not.toHaveBeenCalled();
 
       await post(`/executions/${first.id}/retry`).expect(202);
       const second = await finished(first.id);
       expect(second.status).toBe('done');
       const item = second.items[0];
       expect(item.status).toBe('assigned');
+      expect(mocks.pushDispatch.notifyPreventiveAssigned).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: item.preventive.id,
+          assigneeId: ASSIGNEE,
+        }),
+      );
 
       mocks.preventiveOpenmaint.findById.mockImplementation(
         (_sid: string, id: number) =>
@@ -487,6 +512,79 @@ describe('PreventivePlanningController (e2e)', () => {
       await post(`/executions/${done.id}/items/${done.items[0].id}/cancel`, {
         reason: 'Ya no hace falta',
       }).expect(409);
+    });
+  });
+
+  describe('no ejecutado', () => {
+    const PLAN_ID = 990003;
+    const send = (method: 'post' | 'delete', path: string, body?: object) =>
+      request(app.getHttpServer())
+        [method](`${BASE}${path}`)
+        .set('authorization', 'mock-session-id')
+        .send(body);
+    const cleanup = () =>
+      app
+        .get(DataSource)
+        .query('DELETE FROM preventive_skip WHERE config_id = $1', [PLAN_ID]);
+    const mark = (body: object = {}) =>
+      send('post', `/plans/${PLAN_ID}/skips`, {
+        period: 0,
+        targets: [{ type: 'asset', id: 1 }],
+        reason: 'no_access',
+        ...body,
+      });
+    const statusOf = async (id: number) => {
+      const { body } = await get(`/plans/${PLAN_ID}/targets`).expect(200);
+      return body.data.targets.find(
+        (target: { id: number }) => target.id === id,
+      );
+    };
+
+    beforeEach(async () => {
+      await cleanup();
+      process.env.PREVENTIVE_PLANNING_ENABLED = 'true';
+      const gateway = mocks.preventivePlanningOpenmaint;
+      gateway.findPlan.mockResolvedValue(plan({ _id: PLAN_ID }));
+      gateway.findGroupAssets.mockResolvedValue([
+        { _id: 1, Code: '1', Description: 'Colector : H5-1' },
+        { _id: 2, Code: '2', Description: 'Colector : H5-2' },
+      ]);
+    });
+
+    afterEach(async () => {
+      delete process.env.PREVENTIVE_PLANNING_ENABLED;
+      const gateway = mocks.preventivePlanningOpenmaint;
+      gateway.findPlan.mockReset().mockResolvedValue(null);
+      gateway.findGroupAssets.mockReset().mockResolvedValue([]);
+      await cleanup();
+    });
+
+    it('503 con el interruptor apagado', async () => {
+      delete process.env.PREVENTIVE_PLANNING_ENABLED;
+      await mark().expect(503);
+    });
+
+    it('400 con un motivo no válido o «otro» sin observación', async () => {
+      await mark({ reason: 'lluvia' }).expect(400);
+      await mark({ reason: 'other' }).expect(400);
+    });
+
+    it('marca, no repite y se deshace', async () => {
+      const { body } = await mark({ notes: '  Llave perdida  ' }).expect(201);
+      const [skip] = body.data;
+
+      expect(await statusOf(1)).toMatchObject({
+        status: 'not_executed',
+        skip: { id: skip.id, reason: 'no_access', notes: 'Llave perdida' },
+      });
+      await mark().expect(409);
+
+      await send('delete', `/plans/${PLAN_ID}/skips/${skip.id}`).expect(200);
+      expect(await statusOf(1)).toMatchObject({
+        status: 'pending',
+        skip: null,
+      });
+      await send('delete', `/plans/${PLAN_ID}/skips/${skip.id}`).expect(404);
     });
   });
 });

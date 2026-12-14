@@ -162,6 +162,20 @@ export const preventiveAssigned = (input: {
   entityId: String(input.id),
 });
 
+/** Varios preventivos de una misma ejecución: un solo aviso. */
+export const preventivesAssigned = (input: {
+  id: string | number;
+  count: number;
+  location: string;
+}): PushMessage => ({
+  type: NOTIFICATION_TYPES.PREVENTIVE_ASSIGNED,
+  title: 'Asignado: Mantenimiento Preventivo',
+  body: `Tienes ${input.count} preventivos de ${input.location}`,
+  deepLink: DEEP_LINKS.preventiveList,
+  entityKind: 'preventive',
+  entityId: String(input.id),
+});
+
 export const preventiveSuspended = (input: {
   id: string | number;
   assigneeName: string;

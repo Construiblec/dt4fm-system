@@ -19,6 +19,7 @@ import {
   PREV_MAINT_DEF_CLASS,
 } from '../preventive-maintenance/constants/preventive-maint.constants';
 import type { PreventivePlanTarget } from './entities/preventive-plan-target.entity';
+import type { PreventiveSkip } from './entities/preventive-skip.entity';
 import { PreventivePlanningService } from './preventive-planning.service';
 
 const SID = 'sid';
@@ -108,6 +109,52 @@ const planTargetsRepo = () => {
   return repo;
 };
 
+/** «No ejecutado» en memoria: `find` y `findOne` solo ven los vigentes. */
+const skipsRepo = () => {
+  const rows: PreventiveSkip[] = [];
+  let seq = 0;
+  const live = (where: Partial<PreventiveSkip>) =>
+    rows.filter(
+      (row) =>
+        row.removedAt == null &&
+        row.configId === where.configId &&
+        (where.id === undefined || row.id === where.id),
+    );
+  return {
+    rows,
+    find: jest.fn(({ where }: { where: Partial<PreventiveSkip> }) =>
+      Promise.resolve(live(where)),
+    ),
+    findOne: jest.fn(({ where }: { where: Partial<PreventiveSkip> }) =>
+      Promise.resolve(live(where)[0] ?? null),
+    ),
+    create: (item: Partial<PreventiveSkip>) => ({ ...item }),
+    save: jest.fn((items: Partial<PreventiveSkip>[]) =>
+      Promise.resolve(
+        items.map((item) => {
+          const row = {
+            id: String(++seq),
+            createdAt: new Date(),
+            removedAt: null,
+            removedBy: null,
+            ...item,
+          } as PreventiveSkip;
+          rows.push(row);
+          return row;
+        }),
+      ),
+    ),
+    update: jest.fn(
+      ({ id }: { id: string }, patch: Partial<PreventiveSkip>) => {
+        rows
+          .filter((row) => row.id === id)
+          .forEach((row) => Object.assign(row, patch));
+        return Promise.resolve();
+      },
+    ),
+  };
+};
+
 const pm = (
   _id: number,
   target: Record<string, number>,
@@ -134,6 +181,7 @@ describe('PreventivePlanningService', () => {
   let openmaint: { getEmployees: jest.Mock };
   let testData: ReturnType<typeof createTestDataVisibilityMock>;
   let planTargets: ReturnType<typeof planTargetsRepo>;
+  let skips: ReturnType<typeof skipsRepo>;
   let service: PreventivePlanningService;
 
   beforeEach(() => {
@@ -196,12 +244,14 @@ describe('PreventivePlanningService', () => {
     let nextId = 1000;
     gateway.createCard.mockImplementation(() => Promise.resolve(++nextId));
     planTargets = planTargetsRepo();
+    skips = skipsRepo();
     service = new PreventivePlanningService(
       gateway as never,
       preventives as never,
       openmaint as never,
       testData as never,
       planTargets as never,
+      skips as never,
     );
   });
 
@@ -451,6 +501,95 @@ describe('PreventivePlanningService', () => {
       await expect(service.getPlanTargets(SID, 100, 9)).rejects.toBeInstanceOf(
         NotFoundException,
       );
+    });
+  });
+
+  describe('no ejecutado', () => {
+    const mark = (targetIds: number[], extra: Record<string, unknown> = {}) =>
+      service.markNotExecuted(
+        SID,
+        100,
+        {
+          period: 0,
+          targets: targetIds.map((id) => ({ type: 'asset', id })),
+          reason: 'occupied',
+          ...extra,
+        } as never,
+        'supervisor',
+      );
+    const statusOf = async (id: number) =>
+      (await service.getPlanTargets(SID, 100, 0)).data.targets.find(
+        (target) => target.id === id,
+      );
+
+    it('marca un pendiente y la lista lo muestra con su motivo', async () => {
+      const { data } = await mark([3, 3]);
+
+      expect(data).toEqual([
+        expect.objectContaining({
+          targetId: 3,
+          periodEnd: '2027-01-13',
+          reason: 'occupied',
+          createdBy: 'supervisor',
+        }),
+      ]);
+      expect(await statusOf(3)).toMatchObject({
+        status: 'not_executed',
+        skip: { reason: 'occupied', notes: null },
+      });
+      const { data: plan } = await service.getPlan(SID, 100);
+      expect(plan.periods[0].progress).toMatchObject({
+        not_executed: 1,
+        pending: 0,
+      });
+    });
+
+    it('409 con lo realizado o en curso, sin guardar nada', async () => {
+      await expect(mark([3, 1, 2])).rejects.toThrow(
+        'Ya están realizados, en curso o marcados: 1, 2',
+      );
+      expect(skips.rows).toHaveLength(0);
+    });
+
+    it('409 si ya está marcado', async () => {
+      await mark([3]);
+      await expect(mark([3])).rejects.toBeInstanceOf(ConflictException);
+    });
+
+    it('400 con «otro» sin observación y con un activo fuera de la lista', async () => {
+      await expect(mark([3], { reason: 'other' })).rejects.toBeInstanceOf(
+        BadRequestException,
+      );
+      await expect(mark([9])).rejects.toThrow(
+        'No están en la lista del plan para ese tramo: 9',
+      );
+    });
+
+    it('un preventivo creado después pesa más que la marca', async () => {
+      await mark([3]);
+      gateway.findPlanPreventives.mockResolvedValue([
+        pm(17, { Asset: 3 }, PM_STATUS_IDS.ACCEPTANCE, '2027-01-13T05:00:00Z'),
+      ]);
+
+      expect(await statusOf(3)).toMatchObject({
+        status: 'in_progress',
+        skip: null,
+      });
+    });
+
+    it('deshacer lo devuelve a pendiente y una segunda vez da 404', async () => {
+      const { data } = await mark([3]);
+
+      await service.undoNotExecuted(SID, 100, data[0].id, 'supervisor');
+
+      expect(await statusOf(3)).toMatchObject({
+        status: 'pending',
+        skip: null,
+      });
+      expect(skips.rows[0]).toMatchObject({ removedBy: 'supervisor' });
+      await expect(
+        service.undoNotExecuted(SID, 100, data[0].id, 'supervisor'),
+      ).rejects.toBeInstanceOf(NotFoundException);
     });
   });
 

@@ -10,7 +10,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, Repository } from 'typeorm';
+import { In, IsNull, Repository } from 'typeorm';
 import { ReadLimiter } from '../../common/integrations/read-limiter';
 import { upstreamStatus } from '../../common/integrations/upstream.util';
 import { describeError } from '../../common/logging/describe-error.util';
@@ -48,11 +48,13 @@ import type {
   ActivityDto,
   CreateChecklistDto,
   CreatePlanDto,
+  CreateSkipDto,
   TargetRefDto,
   UpdateChecklistDto,
   UpdatePlanDto,
 } from './dto/planning-writes.dto';
 import { PreventivePlanTarget } from './entities/preventive-plan-target.entity';
+import { PreventiveSkip } from './entities/preventive-skip.entity';
 import {
   PlanCard,
   PreventivePlanningOpenmaintService,
@@ -80,6 +82,7 @@ import {
   targetStatus,
   type TargetStatus,
 } from './utils/target-status.util';
+import { isUniqueViolation } from './utils/unique-violation.util';
 
 type Ref = { id: number; name: string };
 
@@ -97,10 +100,11 @@ export type PlanTarget = {
   until: LocalDate | null;
 };
 
-/** Preventivos del plan repartidos por tramo y por activo o espacio. */
+/** Preventivos del plan repartidos por tramo y por activo o espacio, y los «no ejecutado» vigentes. */
 type PlanProgress = {
   targets: PlanTarget[];
   byPeriod: Map<number, Map<string, PreventiveMaintCard[]>>;
+  skips: Map<string, PreventiveSkip>;
 };
 
 type CardRef = [className: string, id: number];
@@ -114,6 +118,23 @@ const ref = (id?: number | null, name?: string | null): Ref | null =>
   id == null ? null : { id, name: name?.trim() || String(id) };
 
 const targetKey = (type: PreventiveTargetType, id: number) => `${type}:${id}`;
+
+const skipKey = (periodEnd: string, type: PreventiveTargetType, id: number) =>
+  `${periodEnd}|${targetKey(type, id)}`;
+
+/** Solo lo que aún se puede atender se marca como no ejecutado. */
+const SKIPPABLE: TargetStatus[] = ['pending', 'overdue'];
+
+const toSkip = (skip: PreventiveSkip) => ({
+  id: Number(skip.id),
+  type: skip.targetType,
+  targetId: Number(skip.targetId),
+  periodEnd: skip.periodEnd,
+  reason: skip.reason,
+  notes: skip.notes,
+  createdBy: skip.createdBy,
+  createdAt: skip.createdAt,
+});
 
 const byName = (a: { name: string }, b: { name: string }) =>
   a.name.localeCompare(b.name, 'es', { numeric: true });
@@ -163,6 +184,8 @@ export class PreventivePlanningService {
     private readonly testData: TestDataVisibilityService,
     @InjectRepository(PreventivePlanTarget)
     private readonly planTargets: Repository<PreventivePlanTarget>,
+    @InjectRepository(PreventiveSkip)
+    private readonly skips: Repository<PreventiveSkip>,
   ) {}
 
   /** Grupos del edificio, equipos de trabajo y tipos de actividad. */
@@ -417,7 +440,7 @@ export class PreventivePlanningService {
         period: this.toPeriod(period, ctx.today),
         summary: countStatuses(rows.map((row) => row.status)),
         targets: rows
-          .map(({ target, status, preventive }) => ({
+          .map(({ target, status, preventive, skip }) => ({
             type: ctx.targetType,
             id: target._id,
             code: target.Code ?? null,
@@ -425,10 +448,99 @@ export class PreventivePlanningService {
             floor: target._Floor_description ?? null,
             status,
             preventive: preventive ? this.toPreventive(preventive) : null,
+            skip: skip ? toSkip(skip) : null,
           }))
           .sort(byName),
       },
     };
+  }
+
+  /** Marca como no ejecutados, sin preventivo, los pendientes o vencidos de un tramo. */
+  async markNotExecuted(
+    sessionId: string,
+    id: number,
+    dto: CreateSkipDto,
+    username: string,
+  ) {
+    if (dto.reason === 'other' && !dto.notes) {
+      throw new BadRequestException(
+        'Con el motivo «otro», la observación es obligatoria',
+      );
+    }
+    const ctx = await this.loadPlan(sessionId, id);
+    const period = ctx.periods[dto.period];
+    if (!period) {
+      throw new NotFoundException('El tramo no existe');
+    }
+    if (dto.targets.some((target) => target.type !== ctx.targetType)) {
+      throw new BadRequestException('Los elementos no son del tipo del plan');
+    }
+
+    const ids = [...new Set(dto.targets.map((target) => target.id))];
+    const progress = await this.loadProgress(sessionId, ctx);
+    const statuses = new Map(
+      this.statusesIn(period, progress, ctx).map((row) => [
+        row.target._id,
+        row.status,
+      ]),
+    );
+    const outside = ids.filter((targetId) => !statuses.has(targetId));
+    if (outside.length > 0) {
+      throw new BadRequestException(
+        `No están en la lista del plan para ese tramo: ${outside.join(', ')}`,
+      );
+    }
+    const taken = ids.filter(
+      (targetId) => !SKIPPABLE.includes(statuses.get(targetId) as TargetStatus),
+    );
+    if (taken.length > 0) {
+      throw new ConflictException(
+        `Ya están realizados, en curso o marcados: ${taken.join(', ')}`,
+      );
+    }
+
+    try {
+      const saved = await this.skips.save(
+        ids.map((targetId) =>
+          this.skips.create({
+            configId: String(id),
+            targetType: ctx.targetType,
+            targetId: String(targetId),
+            periodEnd: period.end,
+            reason: dto.reason,
+            notes: dto.notes || null,
+            createdBy: username,
+          }),
+        ),
+      );
+      return { success: true, data: saved.map(toSkip) };
+    } catch (error) {
+      if (isUniqueViolation(error)) {
+        throw new ConflictException('Alguien acaba de marcarlos');
+      }
+      throw error;
+    }
+  }
+
+  /** Deshace un «no ejecutado»; queda guardado como quitado. */
+  async undoNotExecuted(
+    sessionId: string,
+    id: number,
+    skipId: number,
+    username: string,
+  ) {
+    await this.loadPlan(sessionId, id);
+    const skip = await this.skips.findOne({
+      where: { id: String(skipId), configId: String(id), removedAt: IsNull() },
+    });
+    if (!skip) {
+      throw new NotFoundException('Ese «no ejecutado» no existe o ya se quitó');
+    }
+    await this.skips.update(
+      { id: skip.id },
+      { removedAt: new Date(), removedBy: username },
+    );
+    return { success: true, data: { id: skipId } };
   }
 
   /** Preventivos de un activo o espacio, del más reciente al más antiguo. */
@@ -1015,7 +1127,7 @@ export class PreventivePlanningService {
     sessionId: string,
     ctx: PlanContext,
   ): Promise<PlanProgress> {
-    const [targets, preventives] = await Promise.all([
+    const [targets, preventives, skips] = await Promise.all([
       this.call(
         () => this.loadTargets(sessionId, ctx),
         'No se pudieron consultar los activos o espacios del plan',
@@ -1024,6 +1136,9 @@ export class PreventivePlanningService {
         () => this.gateway.findPlanPreventives(sessionId, ctx.plan._id),
         'No se pudieron consultar los preventivos del plan',
       ),
+      this.skips.find({
+        where: { configId: String(ctx.plan._id), removedAt: IsNull() },
+      }),
     ]);
 
     const byPeriod = new Map<number, Map<string, PreventiveMaintCard[]>>();
@@ -1039,7 +1154,16 @@ export class PreventivePlanningService {
       byPeriod.set(period.index, inPeriod);
     }
 
-    return { targets, byPeriod };
+    return {
+      targets,
+      byPeriod,
+      skips: new Map(
+        skips.map((skip) => [
+          skipKey(skip.periodEnd, skip.targetType, Number(skip.targetId)),
+          skip,
+        ]),
+      ),
+    };
   }
 
   /** La lista del plan; sin ella, todo su grupo desde siempre. */
@@ -1106,6 +1230,7 @@ export class PreventivePlanningService {
     target: TargetCard;
     status: TargetStatus;
     preventive: PreventiveMaintCard | null;
+    skip: PreventiveSkip | null;
   }[] {
     const inPeriod = progress.byPeriod.get(period.index);
     // Cuenta en el tramo si estuvo en la lista algún día de él; una vez por tramo.
@@ -1116,13 +1241,21 @@ export class PreventivePlanningService {
       return counts;
     });
 
-    return inList.map(({ card }) => ({
-      target: card,
-      ...targetStatus(
+    return inList.map(({ card }) => {
+      const skip =
+        progress.skips.get(skipKey(period.end, ctx.targetType, card._id)) ??
+        null;
+      // Un preventivo abierto o completado pesa más que el «no ejecutado».
+      const result = targetStatus(
         inPeriod?.get(targetKey(ctx.targetType, card._id)) ?? [],
-        { periodEnded: period.end < ctx.today },
-      ),
-    }));
+        { periodEnded: period.end < ctx.today, notExecuted: skip !== null },
+      );
+      return {
+        target: card,
+        ...result,
+        skip: result.status === 'not_executed' ? skip : null,
+      };
+    });
   }
 
   /** El tramo actual; si el plan aún no empieza, el primero; si ya terminó, el último. */
