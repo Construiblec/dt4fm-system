@@ -397,7 +397,7 @@ describe('PreventivePlanningService', () => {
       const { data, meta } = await service.listPlans(SID, 564939);
 
       expect(gateway.findPlans).toHaveBeenCalledWith(SID, 564939);
-      expect(meta).toEqual({ total: 1, activePlans: 1 });
+      expect(meta).toEqual({ total: 1, activePlans: 1, overdue: 0 });
       expect(data[0]).toMatchObject({
         id: 100,
         name: 'Colectores',
@@ -415,6 +415,43 @@ describe('PreventivePlanningService', () => {
           progress: { done: 1, in_progress: 1, pending: 1, total: 3 },
         },
       });
+    });
+
+    it('cuenta un vencido del tramo cerrado mientras siga pendiente en el actual', async () => {
+      // Tramo 1 en curso; en el 0, H5-3 quedó vencido (su preventivo se canceló).
+      jest.setSystemTime(new Date('2027-02-01T15:00:00Z'));
+      gateway.findPlans.mockResolvedValue([plan()]);
+      const all = (await gateway.findPlanPreventives()) as { _id: number }[];
+      gateway.findPlanPreventives.mockResolvedValue(
+        all.filter((card) => card._id !== 14),
+      );
+
+      const pending = await service.listPlans(SID);
+
+      expect(pending.data[0].overdue).toMatchObject({
+        count: 1,
+        period: { index: 0, end: '2027-01-13' },
+      });
+      expect(pending.meta.overdue).toBe(1);
+
+      // Con su preventivo del tramo actual ya creado, deja de contar.
+      gateway.findPlanPreventives.mockResolvedValue(all);
+      const attended = await service.listPlans(SID);
+      expect(attended.data[0].overdue).toMatchObject({ count: 0 });
+    });
+
+    it('un plan terminado cuenta los vencidos de su último tramo', async () => {
+      jest.setSystemTime(new Date('2027-07-01T15:00:00Z'));
+      gateway.findPlans.mockResolvedValue([plan()]);
+
+      const { data, meta } = await service.listPlans(SID);
+
+      expect(data[0].currentPeriod).toBeNull();
+      expect(data[0].overdue).toMatchObject({
+        count: 3,
+        period: { index: 2, end: '2027-06-13' },
+      });
+      expect(meta.overdue).toBe(3);
     });
 
     it('un plan sin tramo en curso no consulta su avance', async () => {
@@ -539,7 +576,7 @@ describe('PreventivePlanningService', () => {
       const { data, meta } = await service.listPlans(SID, 564939);
 
       expect(data).toEqual([]);
-      expect(meta).toEqual({ total: 0, activePlans: 0 });
+      expect(meta).toEqual({ total: 0, activePlans: 0, overdue: 0 });
     });
 
     it('409 al editarlo como plan', async () => {

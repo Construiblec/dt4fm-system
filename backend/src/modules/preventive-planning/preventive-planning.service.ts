@@ -387,6 +387,10 @@ export class PreventivePlanningService {
         meta: {
           total: data.length,
           activePlans: visible.filter((plan) => plan.Active === true).length,
+          overdue: data.reduce(
+            (sum, plan) => sum + (plan.overdue?.count ?? 0),
+            0,
+          ),
         },
       };
     } finally {
@@ -1201,21 +1205,44 @@ export class PreventivePlanningService {
     }
   }
 
+  /**
+   * El avance del tramo actual y los vencidos del último tramo cerrado que
+   * siguen pendientes ahora: dejan de contar al crear su preventivo o marcarlos.
+   */
   private async withCurrentPeriod(sessionId: string, ctx: PlanContext) {
     const current = periodContaining(ctx.periods, ctx.today);
-    if (!current) {
-      return { ...this.toSummary(ctx), currentPeriod: null };
+    const closed = ctx.periods.filter((period) => period.end < ctx.today);
+    const lastClosed = closed[closed.length - 1] ?? null;
+    if (!current && !lastClosed) {
+      return { ...this.toSummary(ctx), currentPeriod: null, overdue: null };
     }
 
     const progress = await this.loadProgress(sessionId, ctx);
+    const now = current ? this.statusesIn(current, progress, ctx) : [];
+    const pendingNow = new Set(
+      now
+        .filter((row) => row.status === 'pending')
+        .map((row) => row.target._id),
+    );
+    const overdue = lastClosed
+      ? this.statusesIn(lastClosed, progress, ctx).filter(
+          (row) =>
+            row.status === 'overdue' &&
+            (!current || pendingNow.has(row.target._id)),
+        ).length
+      : 0;
+
     return {
       ...this.toSummary(ctx),
-      currentPeriod: {
-        ...this.toPeriod(current, ctx.today),
-        progress: countStatuses(
-          this.statusesIn(current, progress, ctx).map((row) => row.status),
-        ),
-      },
+      currentPeriod: current
+        ? {
+            ...this.toPeriod(current, ctx.today),
+            progress: countStatuses(now.map((row) => row.status)),
+          }
+        : null,
+      overdue: lastClosed
+        ? { count: overdue, period: this.toPeriod(lastClosed, ctx.today) }
+        : null,
     };
   }
 
