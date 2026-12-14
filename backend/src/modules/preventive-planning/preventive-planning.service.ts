@@ -1,22 +1,32 @@
 import {
   BadGatewayException,
   BadRequestException,
+  ConflictException,
   HttpException,
   Injectable,
+  InternalServerErrorException,
   Logger,
   NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { In, Repository } from 'typeorm';
 import { ReadLimiter } from '../../common/integrations/read-limiter';
 import { upstreamStatus } from '../../common/integrations/upstream.util';
 import { describeError } from '../../common/logging/describe-error.util';
 import { OpenmaintService } from '../../integrations/openmaint/openmaint.service';
 import { TestDataVisibilityService } from '../../integrations/openmaint/test-data-visibility.service';
-import { CHECKLIST_FIELD_KINDS } from '../preventive-maintenance/constants/checklist.constants';
 import {
+  CHECKLIST_FIELD_KINDS,
+  PREV_MAINT_TASK_CLASS,
+} from '../preventive-maintenance/constants/checklist.constants';
+import {
+  FREQUENCY_UNIT_IDS,
   MODIFY_ACTION_KEEP_MANUAL,
   PM_STATUS_CODE_TO_NAME,
   PM_STATUS_IDS,
+  PREV_MAINT_CONFIG_CLASS,
+  PREV_MAINT_DEF_CLASS,
 } from '../preventive-maintenance/constants/preventive-maint.constants';
 import {
   PreventiveMaintCard,
@@ -32,6 +42,15 @@ import {
   PLAN_READ_CONCURRENCY,
   TARGET_TYPE_BY_PATH,
 } from './constants/planning.constants';
+import type {
+  ActivityDto,
+  CreateChecklistDto,
+  CreatePlanDto,
+  TargetRefDto,
+  UpdateChecklistDto,
+  UpdatePlanDto,
+} from './dto/planning-writes.dto';
+import { PreventivePlanTarget } from './entities/preventive-plan-target.entity';
 import {
   PlanCard,
   PreventivePlanningOpenmaintService,
@@ -39,14 +58,17 @@ import {
 } from './preventive-planning.openmaint.service';
 import {
   addMonths,
+  isLocalDate,
   type LocalDate,
   toLocalDate,
 } from './utils/local-date.util';
 import {
   buildPeriods,
+  type FrequencyUnit,
   periodContaining,
   periodOfDue,
   type PlanPeriod,
+  type PlanSchedule,
   scheduleFromConfig,
 } from './utils/plan-periods.util';
 import {
@@ -65,11 +87,20 @@ type PlanContext = {
   today: LocalDate;
 };
 
+/** Un activo o espacio del plan y las fechas entre las que lo atiende; `null` = sin límite. */
+type PlanTarget = {
+  card: TargetCard;
+  from: LocalDate | null;
+  until: LocalDate | null;
+};
+
 /** Preventivos del plan repartidos por tramo y por activo o espacio. */
 type PlanProgress = {
-  targets: TargetCard[];
+  targets: PlanTarget[];
   byPeriod: Map<number, Map<string, PreventiveMaintCard[]>>;
 };
+
+type CardRef = [className: string, id: number];
 
 const TARGET_ATTR: Record<
   PreventiveTargetType,
@@ -84,6 +115,39 @@ const targetKey = (type: PreventiveTargetType, id: number) => `${type}:${id}`;
 const byName = (a: { name: string }, b: { name: string }) =>
   a.name.localeCompare(b.name, 'es', { numeric: true });
 
+const cardName = (card: {
+  _id: number;
+  Code?: string | null;
+  Description?: string | null;
+}) => card.Description?.trim() || card.Code || String(card._id);
+
+const UNIT_IDS: Record<FrequencyUnit, number> = {
+  days: FREQUENCY_UNIT_IDS.DAYS,
+  weeks: FREQUENCY_UNIT_IDS.WEEKS,
+  months: FREQUENCY_UNIT_IDS.MONTHS,
+  years: FREQUENCY_UNIT_IDS.YEARS,
+};
+
+const TARGET_LABELS: Record<PreventiveTargetType, string> = {
+  asset: 'activos',
+  unit: 'unidades',
+  common_area: 'áreas comunes',
+};
+
+/** Mediodía en Ecuador, que no cambia de hora: la fecha local sobrevive al guardarse en UTC. */
+const atLocalNoon = (date: LocalDate) => `${date}T12:00:00-05:00`;
+
+const activityBody = (
+  checklistId: number,
+  activity: ActivityDto,
+  index: number,
+) => ({
+  PrevMaintDef: checklistId,
+  Description: activity.name,
+  ExecOrder: index + 1,
+  Type: ACTIVITY_TYPES.find((type) => type.kind === activity.kind)?.typeId,
+});
+
 /** Lecturas de la planificación de preventivos por activo o espacio. */
 @Injectable()
 export class PreventivePlanningService {
@@ -94,6 +158,8 @@ export class PreventivePlanningService {
     private readonly preventives: PreventiveMaintenanceOpenmaintService,
     private readonly openmaint: OpenmaintService,
     private readonly testData: TestDataVisibilityService,
+    @InjectRepository(PreventivePlanTarget)
+    private readonly planTargets: Repository<PreventivePlanTarget>,
   ) {}
 
   /** Grupos del edificio, equipos de trabajo y tipos de actividad. */
@@ -103,7 +169,7 @@ export class PreventivePlanningService {
       throw new NotFoundException('Edificio no encontrado');
     }
 
-    const [groups, employees] = await Promise.all([
+    const [groups, employees, assets, systems] = await Promise.all([
       this.call(
         () => this.gateway.findGroups(sessionId, siteId),
         'No se pudieron consultar los grupos del edificio',
@@ -112,7 +178,30 @@ export class PreventivePlanningService {
         () => this.openmaint.getEmployees(sessionId),
         'No se pudieron consultar los equipos de trabajo',
       ),
+      this.call(
+        () => this.gateway.findBuildingAssets(sessionId, siteId),
+        'No se pudieron consultar los activos del edificio',
+      ),
+      this.call(
+        () => this.gateway.findSystems(sessionId, siteId),
+        'No se pudieron consultar los sistemas del edificio',
+      ),
     ]);
+    const systemAssets = await this.call(
+      () =>
+        Promise.all(
+          systems.map((system) =>
+            this.gateway.findSystemAssetIds(sessionId, system._id),
+          ),
+        ),
+      'No se pudieron consultar los activos de cada sistema',
+    );
+    // Un sistema es un atajo para marcar sus activos; el plan guarda los activos.
+    const assetIds = new Set(assets.map((asset) => asset._id));
+    const systemOf = new Map<number, number>();
+    systems.forEach((system, index) =>
+      systemAssets[index].forEach((id) => systemOf.set(id, system._id)),
+    );
 
     // El rol no lee `Team`: los equipos salen de las fichas de empleado.
     const teams = new Map<number, Ref>();
@@ -139,6 +228,25 @@ export class PreventivePlanningService {
       data: {
         equipmentGroups: all.filter((group) => group.targetType === 'asset'),
         spaceGroups: all.filter((group) => group.targetType !== 'asset'),
+        assets: assets
+          .map((asset) => ({
+            id: asset._id,
+            code: asset.Code ?? null,
+            name: cardName(asset),
+            className: asset._type ?? null,
+            groupId: asset.CISubset ?? null,
+            systemId: systemOf.get(asset._id) ?? null,
+          }))
+          .sort(byName),
+        systems: systems
+          .map((system, index) => ({
+            id: system._id,
+            code: system.Code ?? null,
+            name: cardName(system),
+            className: system._type ?? null,
+            assetIds: systemAssets[index].filter((id) => assetIds.has(id)),
+          }))
+          .sort(byName),
         teams: visibleTeams.sort(byName),
         activityTypes: ACTIVITY_TYPES,
       },
@@ -310,8 +418,7 @@ export class PreventivePlanningService {
             type: ctx.targetType,
             id: target._id,
             code: target.Code ?? null,
-            name:
-              target.Description?.trim() || target.Code || String(target._id),
+            name: cardName(target),
             floor: target._Floor_description ?? null,
             status,
             preventive: preventive ? this.toPreventive(preventive) : null,
@@ -382,6 +489,454 @@ export class PreventivePlanningService {
       },
       meta: { total: cards.length },
     };
+  }
+
+  /** Crea el checklist y sus actividades; si algo falla, deshace lo creado. */
+  async createChecklist(sessionId: string, dto: CreateChecklistDto) {
+    const reason = 'No se pudo crear el checklist';
+    const created: CardRef[] = [];
+
+    try {
+      const checklistId = await this.call(
+        () =>
+          this.gateway.createCard(sessionId, PREV_MAINT_DEF_CLASS, {
+            Description: dto.name,
+          }),
+        reason,
+      );
+      created.push([PREV_MAINT_DEF_CLASS, checklistId]);
+
+      for (const [index, activity] of dto.activities.entries()) {
+        const id = await this.call(
+          () =>
+            this.gateway.createCard(
+              sessionId,
+              PREV_MAINT_TASK_CLASS,
+              activityBody(checklistId, activity, index),
+            ),
+          reason,
+        );
+        created.push([PREV_MAINT_TASK_CLASS, id]);
+      }
+    } catch (error) {
+      await this.undo(sessionId, created);
+      throw error;
+    }
+
+    return this.getChecklist(sessionId, created[0][1]);
+  }
+
+  /**
+   * Nombre y actividades. `activities` es la lista completa: las que faltan se
+   * borran. Cada preventivo copia sus actividades al pasar de PM01 a PM02, así
+   * que el cambio solo alcanza a los que aún no pasaron.
+   */
+  async updateChecklist(
+    sessionId: string,
+    id: number,
+    dto: UpdateChecklistDto,
+  ) {
+    const checklist = await this.call(
+      () => this.gateway.findChecklist(sessionId, id),
+      'No se pudo consultar el checklist',
+    );
+    if (!checklist) {
+      throw new NotFoundException('Checklist no encontrado');
+    }
+
+    const existing = dto.activities
+      ? await this.call(
+          () => this.gateway.findActivities(sessionId, id),
+          'No se pudieron consultar las actividades',
+        )
+      : [];
+    const byId = new Map(existing.map((activity) => [activity._id, activity]));
+    const keptIds = (dto.activities ?? [])
+      .map((activity) => activity.id)
+      .filter((activityId): activityId is number => activityId !== undefined);
+    const foreign = keptIds.find((activityId) => !byId.has(activityId));
+    if (foreign !== undefined) {
+      throw new BadRequestException(
+        `La actividad ${foreign} no es de este checklist`,
+      );
+    }
+    if (new Set(keptIds).size !== keptIds.length) {
+      throw new BadRequestException('Una actividad está repetida');
+    }
+
+    const reason =
+      'No se pudo guardar el checklist; revísalo y vuelve a guardarlo';
+    if (dto.name !== undefined && dto.name !== checklist.Description?.trim()) {
+      await this.call(
+        () =>
+          this.gateway.updateCard(sessionId, PREV_MAINT_DEF_CLASS, id, {
+            Description: dto.name,
+          }),
+        reason,
+      );
+    }
+
+    for (const [index, activity] of (dto.activities ?? []).entries()) {
+      const body = activityBody(id, activity, index);
+      const current =
+        activity.id === undefined ? undefined : byId.get(activity.id);
+      if (!current) {
+        await this.call(
+          () => this.gateway.createCard(sessionId, PREV_MAINT_TASK_CLASS, body),
+          reason,
+        );
+      } else if (
+        current.Description?.trim() !== body.Description ||
+        current.Type !== body.Type ||
+        current.ExecOrder !== body.ExecOrder
+      ) {
+        await this.call(
+          () =>
+            this.gateway.updateCard(
+              sessionId,
+              PREV_MAINT_TASK_CLASS,
+              current._id,
+              {
+                Description: body.Description,
+                Type: body.Type,
+                ExecOrder: body.ExecOrder,
+              },
+            ),
+          reason,
+        );
+      }
+    }
+
+    const kept = new Set(keptIds);
+    for (const activity of existing.filter(({ _id }) => !kept.has(_id))) {
+      await this.call(
+        () =>
+          this.gateway.deleteCard(
+            sessionId,
+            PREV_MAINT_TASK_CLASS,
+            activity._id,
+          ),
+        reason,
+      );
+    }
+
+    return this.getChecklist(sessionId, id);
+  }
+
+  /** Plan inactivo en `KeepManual`: openMAINT no crea sus órdenes; la app sí. */
+  async createPlan(sessionId: string, dto: CreatePlanDto) {
+    const include = await this.testData.canSeeTestData(sessionId);
+    if (!include && (await this.testData.isHiddenSite(dto.siteId))) {
+      throw new NotFoundException('Edificio no encontrado');
+    }
+
+    const [groups, checklist] = await Promise.all([
+      this.call(
+        () => this.gateway.findGroups(sessionId, dto.siteId),
+        'No se pudieron consultar los grupos del edificio',
+      ),
+      this.call(
+        () => this.gateway.findChecklist(sessionId, dto.checklistId),
+        'No se pudo consultar el checklist',
+      ),
+    ]);
+    const group = groups.find((candidate) => candidate._id === dto.groupId);
+    if (!group) {
+      throw new BadRequestException('El grupo no es de ese edificio');
+    }
+    if (!checklist) {
+      throw new BadRequestException('El checklist no existe');
+    }
+
+    const schedule = this.checkSchedule({
+      firstDue: dto.firstDueDate,
+      endValidity: dto.endDate ?? null,
+      frequency: dto.frequency.every,
+      unit: dto.frequency.unit,
+    });
+    const targetType = groupTargetType(group.Code);
+    const targets = await this.checkTargets(
+      sessionId,
+      targetType,
+      dto.siteId,
+      dto.targets,
+    );
+
+    const planId = await this.call(
+      () =>
+        this.gateway.createCard(sessionId, PREV_MAINT_CONFIG_CLASS, {
+          Name: dto.name,
+          Active: false,
+          ModifyAction: MODIFY_ACTION_KEEP_MANUAL,
+          Site: dto.siteId,
+          CISubset: dto.groupId,
+          PrevMaintDef: dto.checklistId,
+          Team: dto.teamId,
+          ...this.scheduleBody(schedule),
+        }),
+      'No se pudo crear el plan',
+    );
+
+    try {
+      await this.planTargets.insert(
+        targets.map((card) => ({
+          configId: String(planId),
+          targetType,
+          targetId: String(card._id),
+        })),
+      );
+    } catch (error) {
+      // Sin su lista, el plan cubriría todo el grupo: mejor no dejarlo.
+      this.logger.error(
+        `Plan ${planId} sin su lista — ${describeError(error)}`,
+      );
+      await this.undo(sessionId, [[PREV_MAINT_CONFIG_CLASS, planId]]);
+      throw new InternalServerErrorException(
+        'No se pudo guardar la lista del plan',
+      );
+    }
+
+    return this.getPlan(sessionId, planId);
+  }
+
+  /**
+   * Con preventivos creados se cambian el nombre, el equipo (vale para los que
+   * se creen después), la lista y el fin, solo para alargarlo. Frecuencia e
+   * inicio, no: los tramos cambiarían y los preventivos quedarían fuera del suyo.
+   */
+  async updatePlan(sessionId: string, id: number, dto: UpdatePlanDto) {
+    const ctx = await this.loadPlan(sessionId, id);
+    const { plan } = ctx;
+    if (plan.ModifyAction !== MODIFY_ACTION_KEEP_MANUAL) {
+      throw new ConflictException(
+        'El plan no está en mantenimiento manual: editarlo regeneraría sus órdenes',
+      );
+    }
+
+    const changesSchedule =
+      dto.frequency !== undefined ||
+      dto.firstDueDate !== undefined ||
+      dto.endDate !== undefined;
+    const current = scheduleFromConfig(plan);
+    const next = changesSchedule
+      ? this.checkSchedule({
+          firstDue: dto.firstDueDate ?? current?.firstDue ?? '',
+          endValidity:
+            dto.endDate === undefined
+              ? (current?.endValidity ?? null)
+              : dto.endDate,
+          frequency: dto.frequency?.every ?? current?.frequency ?? 0,
+          unit: dto.frequency?.unit ?? current?.unit ?? 'months',
+        })
+      : null;
+
+    if (next && current) {
+      const preventives = await this.call(
+        () => this.gateway.findPlanPreventives(sessionId, id),
+        'No se pudieron consultar los preventivos del plan',
+      );
+      if (preventives.length > 0) {
+        this.checkScheduleChange(current, next);
+      }
+    }
+
+    const targets = dto.targets
+      ? await this.checkTargets(
+          sessionId,
+          ctx.targetType,
+          plan.Site,
+          dto.targets,
+        )
+      : null;
+
+    const body = {
+      ...(dto.name !== undefined ? { Name: dto.name } : {}),
+      ...(dto.teamId !== undefined ? { Team: dto.teamId } : {}),
+      ...(next ? this.scheduleBody(next) : {}),
+    };
+    if (Object.keys(body).length > 0) {
+      await this.call(
+        () =>
+          this.gateway.updateCard(sessionId, PREV_MAINT_CONFIG_CLASS, id, body),
+        'No se pudo guardar el plan',
+      );
+    }
+    if (targets) {
+      await this.syncTargets(sessionId, ctx, targets);
+    }
+
+    return this.getPlan(sessionId, id);
+  }
+
+  private checkSchedule(schedule: PlanSchedule): PlanSchedule {
+    const { firstDue, endValidity } = schedule;
+    if (!isLocalDate(firstDue) || (endValidity && !isLocalDate(endValidity))) {
+      throw new BadRequestException('Las fechas deben ser días válidos');
+    }
+    if (endValidity && endValidity < firstDue) {
+      throw new BadRequestException(
+        'La fecha de fin es anterior al fin del primer tramo',
+      );
+    }
+    try {
+      buildPeriods(schedule, endValidity ? undefined : firstDue);
+    } catch (error) {
+      throw new BadRequestException((error as Error).message);
+    }
+    return schedule;
+  }
+
+  private checkScheduleChange(current: PlanSchedule, next: PlanSchedule) {
+    if (
+      next.firstDue !== current.firstDue ||
+      next.frequency !== current.frequency ||
+      next.unit !== current.unit
+    ) {
+      throw new ConflictException(
+        'El plan ya tiene preventivos: la frecuencia y el primer tramo no se pueden cambiar',
+      );
+    }
+    const shortens =
+      next.endValidity !== null &&
+      (current.endValidity === null || next.endValidity < current.endValidity);
+    if (shortens) {
+      throw new ConflictException(
+        'El plan ya tiene preventivos: la fecha de fin solo se puede alargar',
+      );
+    }
+  }
+
+  private scheduleBody(schedule: PlanSchedule) {
+    return {
+      Frequency: schedule.frequency,
+      FrequencyUM: UNIT_IDS[schedule.unit],
+      FirstDueExecDate: atLocalNoon(schedule.firstDue),
+      EndValidityDate: schedule.endValidity
+        ? atLocalNoon(schedule.endValidity)
+        : null,
+    };
+  }
+
+  /**
+   * Del tipo del plan, del edificio y vigentes, aunque no estén en su grupo:
+   * openMAINT no lo exige. Los activos, todos de la misma clase, porque
+   * comparten el checklist.
+   */
+  private async checkTargets(
+    sessionId: string,
+    type: PreventiveTargetType,
+    siteId: number | null | undefined,
+    refs: TargetRefDto[],
+  ): Promise<TargetCard[]> {
+    if (siteId == null) {
+      throw new BadRequestException('El plan no tiene edificio');
+    }
+    if (refs.some((target) => target.type !== type)) {
+      throw new BadRequestException(
+        `Este plan solo admite ${TARGET_LABELS[type]}`,
+      );
+    }
+
+    const cards = await this.call(
+      () => this.loadSiteTargets(sessionId, type, siteId),
+      'No se pudieron consultar los activos o espacios del edificio',
+    );
+    const byId = new Map(cards.map((card) => [card._id, card]));
+    const ids = [...new Set(refs.map((target) => target.id))];
+    const missing = ids.filter((targetId) => !byId.has(targetId));
+    if (missing.length > 0) {
+      throw new BadRequestException(
+        `No son del edificio o están dados de baja: ${missing.join(', ')}`,
+      );
+    }
+
+    const chosen = ids.map((targetId) => byId.get(targetId) as TargetCard);
+    if (
+      type === 'asset' &&
+      new Set(chosen.map((card) => card._type)).size > 1
+    ) {
+      throw new BadRequestException(
+        'Todos los activos del plan deben ser del mismo tipo: comparten el checklist',
+      );
+    }
+    return chosen;
+  }
+
+  /** Quita lo que ya no está y agrega lo nuevo, sin borrar filas: el historial las necesita. */
+  private async syncTargets(
+    sessionId: string,
+    ctx: PlanContext,
+    targets: TargetCard[],
+  ) {
+    const configId = String(ctx.plan._id);
+    const targetType = ctx.targetType;
+    const rows = await this.planTargets.find({ where: { configId } });
+    // El plan cubría su grupo entero: esos activos o espacios valen desde siempre.
+    const legacy =
+      rows.length === 0
+        ? await this.call(
+            () => this.loadGroupTargets(sessionId, ctx),
+            'No se pudieron consultar los activos o espacios del plan',
+          )
+        : [];
+
+    try {
+      await this.planTargets.manager.transaction(async (manager) => {
+        const repo = manager.getRepository(PreventivePlanTarget);
+        const active = rows.filter((row) => !row.removedAt);
+        if (legacy.length > 0) {
+          active.push(
+            ...(await repo.save(
+              legacy.map((card) =>
+                repo.create({
+                  configId,
+                  targetType,
+                  targetId: String(card._id),
+                  addedAt: new Date(0),
+                }),
+              ),
+            )),
+          );
+        }
+
+        const wanted = new Set(targets.map((card) => String(card._id)));
+        const removed = active.filter((row) => !wanted.has(row.targetId));
+        if (removed.length > 0) {
+          await repo.update(
+            { id: In(removed.map((row) => row.id)) },
+            { removedAt: new Date() },
+          );
+        }
+
+        const current = new Set(active.map((row) => row.targetId));
+        const added = [...wanted].filter((targetId) => !current.has(targetId));
+        if (added.length > 0) {
+          await repo.insert(
+            added.map((targetId) => ({ configId, targetType, targetId })),
+          );
+        }
+      });
+    } catch (error) {
+      this.logger.error(
+        `No se guardó la lista del plan ${configId} — ${describeError(error)}`,
+      );
+      throw new InternalServerErrorException(
+        'No se pudo guardar la lista del plan',
+      );
+    }
+  }
+
+  /** Borra lo creado, del último al primero; lo que no se pueda borrar queda en el log. */
+  private async undo(sessionId: string, created: CardRef[]) {
+    for (const [className, id] of [...created].reverse()) {
+      try {
+        await this.gateway.deleteCard(sessionId, className, id);
+      } catch (error) {
+        this.logger.error(
+          `Quedó ${className} ${id} a medio crear — ${describeError(error)}`,
+        );
+      }
+    }
   }
 
   private async loadPlan(sessionId: string, id: number): Promise<PlanContext> {
@@ -481,17 +1036,60 @@ export class PreventivePlanningService {
     return { targets, byPeriod };
   }
 
+  /** La lista del plan; sin ella, todo su grupo desde siempre. */
+  private async loadTargets(
+    sessionId: string,
+    ctx: PlanContext,
+  ): Promise<PlanTarget[]> {
+    const rows = await this.planTargets.find({
+      where: { configId: String(ctx.plan._id) },
+    });
+    if (rows.length === 0) {
+      const cards = await this.loadGroupTargets(sessionId, ctx);
+      return cards.map((card) => ({ card, from: null, until: null }));
+    }
+
+    const cards = await this.loadSiteTargets(
+      sessionId,
+      ctx.targetType,
+      ctx.plan.Site,
+    );
+    const byId = new Map(cards.map((card) => [String(card._id), card]));
+    return rows.flatMap((row) => {
+      const card = byId.get(row.targetId);
+      return card
+        ? [
+            {
+              card,
+              from: toLocalDate(row.addedAt),
+              until: row.removedAt ? toLocalDate(row.removedAt) : null,
+            },
+          ]
+        : [];
+    });
+  }
+
   /** Activos vigentes del grupo, o todas las unidades o áreas comunes del edificio. */
-  private loadTargets(sessionId: string, ctx: PlanContext) {
+  private loadGroupTargets(sessionId: string, ctx: PlanContext) {
     const { plan, targetType } = ctx;
     if (targetType === 'asset') {
       return plan.CISubset == null
         ? Promise.resolve([])
         : this.gateway.findGroupAssets(sessionId, plan.CISubset);
     }
-    return plan.Site == null
-      ? Promise.resolve([])
-      : this.gateway.findSpaces(sessionId, targetType, plan.Site);
+    return this.loadSiteTargets(sessionId, targetType, plan.Site);
+  }
+
+  /** Lo que el edificio ofrece para un plan de ese tipo. */
+  private loadSiteTargets(
+    sessionId: string,
+    type: PreventiveTargetType,
+    siteId?: number | null,
+  ): Promise<TargetCard[]> {
+    if (siteId == null) return Promise.resolve([]);
+    return type === 'asset'
+      ? this.gateway.findBuildingAssets(sessionId, siteId)
+      : this.gateway.findSpaces(sessionId, type, siteId);
   }
 
   private statusesIn(
@@ -504,10 +1102,21 @@ export class PreventivePlanningService {
     preventive: PreventiveMaintCard | null;
   }[] {
     const inPeriod = progress.byPeriod.get(period.index);
-    return progress.targets.map((target) => ({
-      target,
+    // Cuenta en el tramo si estuvo en la lista algún día de él; una vez por tramo.
+    const seen = new Set<number>();
+    const inList = progress.targets.filter(({ card, from, until }) => {
+      const counts =
+        (!from || from <= period.end) &&
+        (!until || until > period.start) &&
+        !seen.has(card._id);
+      if (counts) seen.add(card._id);
+      return counts;
+    });
+
+    return inList.map(({ card }) => ({
+      target: card,
       ...targetStatus(
-        inPeriod?.get(targetKey(ctx.targetType, target._id)) ?? [],
+        inPeriod?.get(targetKey(ctx.targetType, card._id)) ?? [],
         { periodEnded: period.end < ctx.today },
       ),
     }));

@@ -1,0 +1,223 @@
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Transform, Type } from 'class-transformer';
+import {
+  ArrayMaxSize,
+  ArrayMinSize,
+  IsArray,
+  IsIn,
+  IsInt,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  Matches,
+  Max,
+  MaxLength,
+  Min,
+  ValidateNested,
+} from 'class-validator';
+import type { ChecklistFieldKind } from '../../preventive-maintenance/constants/checklist.constants';
+import type { PreventiveTargetType } from '../../preventive-maintenance/utils/preventive-target.util';
+import { ACTIVITY_TYPES } from '../constants/planning.constants';
+import type { FrequencyUnit } from '../utils/plan-periods.util';
+
+const trim = ({ value }: { value: unknown }) =>
+  typeof value === 'string' ? value.trim() : value;
+
+const ACTIVITY_KINDS = ACTIVITY_TYPES.map((type) => type.kind);
+const TARGET_TYPES: PreventiveTargetType[] = ['asset', 'unit', 'common_area'];
+const FREQUENCY_UNITS: FrequencyUnit[] = ['days', 'weeks', 'months', 'years'];
+const LOCAL_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** Tope de activos o espacios por plan: el grupo más grande del clon tiene 33. */
+export const MAX_PLAN_TARGETS = 500;
+
+export class ActivityDto {
+  @ApiPropertyOptional({ description: 'Actividad existente; sin él, es nueva' })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  id?: number;
+
+  @ApiProperty({ example: 'Revisar presión de la bomba' })
+  @Transform(trim)
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(250)
+  name!: string;
+
+  @ApiProperty({ enum: ACTIVITY_KINDS })
+  @IsIn(ACTIVITY_KINDS)
+  kind!: ChecklistFieldKind;
+}
+
+export class CreateChecklistDto {
+  @ApiProperty({ example: 'Bombas de agua' })
+  @Transform(trim)
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(100)
+  name!: string;
+
+  @ApiProperty({ type: [ActivityDto], description: 'En el orden de ejecución' })
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(100)
+  @ValidateNested({ each: true })
+  @Type(() => ActivityDto)
+  activities!: ActivityDto[];
+}
+
+export class UpdateChecklistDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @Transform(trim)
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(100)
+  name?: string;
+
+  @ApiPropertyOptional({
+    type: [ActivityDto],
+    description:
+      'La lista completa, en orden: las que faltan se borran y las que no traen id se crean',
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(100)
+  @ValidateNested({ each: true })
+  @Type(() => ActivityDto)
+  activities?: ActivityDto[];
+}
+
+export class TargetRefDto {
+  @ApiProperty({ enum: TARGET_TYPES })
+  @IsIn(TARGET_TYPES)
+  type!: PreventiveTargetType;
+
+  @ApiProperty()
+  @IsInt()
+  @Min(1)
+  id!: number;
+}
+
+export class FrequencyDto {
+  @ApiProperty({ example: 2 })
+  @IsInt()
+  @Min(1)
+  @Max(366)
+  every!: number;
+
+  @ApiProperty({ enum: FREQUENCY_UNITS })
+  @IsIn(FREQUENCY_UNITS)
+  unit!: FrequencyUnit;
+}
+
+export class CreatePlanDto {
+  @ApiProperty({ example: 'Bombas de agua potable' })
+  @Transform(trim)
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(100)
+  name!: string;
+
+  @ApiProperty({ description: 'Edificio' })
+  @IsInt()
+  @Min(1)
+  siteId!: number;
+
+  @ApiProperty({
+    description: 'Grupo (`CISubset`) que openMAINT exige al plan',
+  })
+  @IsInt()
+  @Min(1)
+  groupId!: number;
+
+  @ApiProperty()
+  @IsInt()
+  @Min(1)
+  checklistId!: number;
+
+  @ApiProperty({ description: 'Equipo de trabajo' })
+  @IsInt()
+  @Min(1)
+  teamId!: number;
+
+  @ApiProperty({ type: FrequencyDto })
+  @ValidateNested()
+  @Type(() => FrequencyDto)
+  frequency!: FrequencyDto;
+
+  @ApiProperty({ description: 'Fin del primer tramo', example: '2027-01-31' })
+  @Matches(LOCAL_DATE)
+  firstDueDate!: string;
+
+  @ApiPropertyOptional({
+    description: 'Fin del último tramo; sin él, el plan no termina',
+    nullable: true,
+  })
+  @IsOptional()
+  @Matches(LOCAL_DATE)
+  endDate?: string | null;
+
+  @ApiProperty({ type: [TargetRefDto] })
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(MAX_PLAN_TARGETS)
+  @ValidateNested({ each: true })
+  @Type(() => TargetRefDto)
+  targets!: TargetRefDto[];
+}
+
+/** Lo que no llega no cambia. `endDate: null` deja el plan sin fin. */
+export class UpdatePlanDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @Transform(trim)
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(100)
+  name?: string;
+
+  @ApiPropertyOptional({
+    description: 'Vale para los preventivos que se creen después',
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  teamId?: number;
+
+  @ApiPropertyOptional({
+    type: FrequencyDto,
+    description: 'Solo sin preventivos',
+  })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => FrequencyDto)
+  frequency?: FrequencyDto;
+
+  @ApiPropertyOptional({ description: 'Solo sin preventivos' })
+  @IsOptional()
+  @Matches(LOCAL_DATE)
+  firstDueDate?: string;
+
+  @ApiPropertyOptional({
+    description: 'Con preventivos, solo se puede alargar',
+    nullable: true,
+  })
+  @IsOptional()
+  @Matches(LOCAL_DATE)
+  endDate?: string | null;
+
+  @ApiPropertyOptional({
+    type: [TargetRefDto],
+    description: 'La lista completa: las que faltan se quitan',
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(MAX_PLAN_TARGETS)
+  @ValidateNested({ each: true })
+  @Type(() => TargetRefDto)
+  targets?: TargetRefDto[];
+}

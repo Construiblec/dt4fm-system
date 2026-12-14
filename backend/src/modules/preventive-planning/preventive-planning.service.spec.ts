@@ -1,16 +1,24 @@
 import {
   BadGatewayException,
   BadRequestException,
+  ConflictException,
+  InternalServerErrorException,
   NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { createTestDataVisibilityMock } from '../../../test/mocks/gateways.mock';
-import { CHECKLIST_FIELD_TYPES } from '../preventive-maintenance/constants/checklist.constants';
+import {
+  CHECKLIST_FIELD_TYPES,
+  PREV_MAINT_TASK_CLASS,
+} from '../preventive-maintenance/constants/checklist.constants';
 import {
   FREQUENCY_UNIT_IDS,
   MODIFY_ACTION_KEEP_MANUAL,
   PM_STATUS_IDS,
+  PREV_MAINT_CONFIG_CLASS,
+  PREV_MAINT_DEF_CLASS,
 } from '../preventive-maintenance/constants/preventive-maint.constants';
+import type { PreventivePlanTarget } from './entities/preventive-plan-target.entity';
 import { PreventivePlanningService } from './preventive-planning.service';
 
 const SID = 'sid';
@@ -40,14 +48,65 @@ const plan = (overrides: Record<string, unknown> = {}) => ({
   ...overrides,
 });
 
-const asset = (_id: number, Description: string) => ({
+const asset = (
+  _id: number,
+  Description: string,
+  overrides: Record<string, unknown> = {},
+) => ({
   _id,
+  _type: 'SolarThermal',
   Code: String(_id),
   Description,
   Building: 564939,
   _Floor_description: 'R-TZ - Terraza',
   CISubset: 595444,
+  ...overrides,
 });
+
+type TargetRow = Omit<PreventivePlanTarget, 'id'> & { id: string };
+
+/** Repositorio en memoria con lo que usa el servicio. */
+const planTargetsRepo = () => {
+  const rows: TargetRow[] = [];
+  let seq = 0;
+  const add = (item: Partial<TargetRow>): TargetRow => {
+    const row = {
+      id: String(++seq),
+      addedAt: new Date(),
+      removedAt: null,
+      ...item,
+    } as TargetRow;
+    rows.push(row);
+    return row;
+  };
+  const repo = {
+    rows,
+    find: jest.fn(({ where }: { where: { configId: string } }) =>
+      Promise.resolve(rows.filter((row) => row.configId === where.configId)),
+    ),
+    insert: jest.fn((items: Partial<TargetRow>[]) => {
+      items.forEach(add);
+      return Promise.resolve();
+    }),
+    create: (item: Partial<TargetRow>) => ({ ...item }),
+    save: jest.fn((items: Partial<TargetRow>[]) =>
+      Promise.resolve(items.map(add)),
+    ),
+    update: jest.fn(
+      ({ id }: { id: { value: string[] } }, patch: Partial<TargetRow>) => {
+        rows
+          .filter((row) => id.value.includes(row.id))
+          .forEach((row) => Object.assign(row, patch));
+        return Promise.resolve();
+      },
+    ),
+    manager: {
+      transaction: (work: (manager: unknown) => Promise<void>) =>
+        work({ getRepository: () => repo }),
+    },
+  };
+  return repo;
+};
 
 const pm = (
   _id: number,
@@ -74,6 +133,7 @@ describe('PreventivePlanningService', () => {
   let preventives: { findByEquipment: jest.Mock };
   let openmaint: { getEmployees: jest.Mock };
   let testData: ReturnType<typeof createTestDataVisibilityMock>;
+  let planTargets: ReturnType<typeof planTargetsRepo>;
   let service: PreventivePlanningService;
 
   beforeEach(() => {
@@ -95,6 +155,21 @@ describe('PreventivePlanningService', () => {
         ]),
       findSpaces: jest.fn().mockResolvedValue([]),
       findTarget: jest.fn().mockResolvedValue(null),
+      // Los del grupo, uno suelto de la misma clase y una bomba.
+      findBuildingAssets: jest
+        .fn()
+        .mockResolvedValue([
+          asset(1, 'Colector : H5-1'),
+          asset(2, 'Colector : H5-2'),
+          asset(3, 'Colector : H5-3'),
+          asset(5, 'Colector suelto', { CISubset: null }),
+          asset(4, 'Bomba', { _type: 'WaterPump', CISubset: null }),
+        ]),
+      findSystems: jest.fn().mockResolvedValue([]),
+      findSystemAssetIds: jest.fn().mockResolvedValue([]),
+      createCard: jest.fn(),
+      updateCard: jest.fn().mockResolvedValue(undefined),
+      deleteCard: jest.fn().mockResolvedValue(undefined),
       findPlanPreventives: jest.fn().mockResolvedValue([
         // Tramo 0: H5-2 hecho, H5-1 en curso (otra hora, mismo día local).
         pm(
@@ -118,11 +193,15 @@ describe('PreventivePlanningService', () => {
     };
     openmaint = { getEmployees: jest.fn().mockResolvedValue({ data: [] }) };
     testData = createTestDataVisibilityMock();
+    let nextId = 1000;
+    gateway.createCard.mockImplementation(() => Promise.resolve(++nextId));
+    planTargets = planTargetsRepo();
     service = new PreventivePlanningService(
       gateway as never,
       preventives as never,
       openmaint as never,
       testData as never,
+      planTargets as never,
     );
   });
 
@@ -455,6 +534,373 @@ describe('PreventivePlanningService', () => {
       await expect(service.listPlans(SID)).rejects.toBeInstanceOf(
         BadGatewayException,
       );
+    });
+  });
+
+  describe('getCatalogs con sistemas', () => {
+    it('da los activos del edificio con su grupo y su sistema', async () => {
+      gateway.findSystems.mockResolvedValue([
+        {
+          _id: 70,
+          _type: 'SistemaDeAgua',
+          Code: 'SSAP',
+          Description: 'Agua potable',
+        },
+      ]);
+      gateway.findSystemAssetIds.mockResolvedValue([4, 999]);
+
+      const { data } = await service.getCatalogs(SID, 564939);
+
+      expect(data.systems).toEqual([
+        {
+          id: 70,
+          code: 'SSAP',
+          name: 'Agua potable',
+          className: 'SistemaDeAgua',
+          assetIds: [4],
+        },
+      ]);
+      expect(data.assets.find((item) => item.id === 4)).toEqual(
+        expect.objectContaining({
+          className: 'WaterPump',
+          groupId: null,
+          systemId: 70,
+        }),
+      );
+      expect(data.assets.find((item) => item.id === 1)?.systemId).toBeNull();
+    });
+  });
+
+  describe('createChecklist', () => {
+    const dto = {
+      name: 'Bombas',
+      activities: [
+        { name: 'Presión', kind: 'number' as const },
+        { name: 'Fugas', kind: 'posneg' as const },
+      ],
+    };
+
+    it('crea la cabecera y las actividades en orden', async () => {
+      gateway.findChecklist.mockResolvedValue({
+        _id: 1001,
+        Description: 'Bombas',
+      });
+
+      await service.createChecklist(SID, dto);
+
+      expect(gateway.createCard.mock.calls).toEqual([
+        [SID, PREV_MAINT_DEF_CLASS, { Description: 'Bombas' }],
+        [
+          SID,
+          PREV_MAINT_TASK_CLASS,
+          {
+            PrevMaintDef: 1001,
+            Description: 'Presión',
+            ExecOrder: 1,
+            Type: CHECKLIST_FIELD_TYPES.NUMBER,
+          },
+        ],
+        [
+          SID,
+          PREV_MAINT_TASK_CLASS,
+          {
+            PrevMaintDef: 1001,
+            Description: 'Fugas',
+            ExecOrder: 2,
+            Type: CHECKLIST_FIELD_TYPES.POS_NEG,
+          },
+        ],
+      ]);
+    });
+
+    it('si una actividad falla, borra lo creado del último al primero', async () => {
+      gateway.createCard
+        .mockResolvedValueOnce(1001)
+        .mockResolvedValueOnce(1002)
+        .mockRejectedValueOnce(new Error('caído'));
+
+      await expect(service.createChecklist(SID, dto)).rejects.toBeInstanceOf(
+        BadGatewayException,
+      );
+      expect(gateway.deleteCard.mock.calls).toEqual([
+        [SID, PREV_MAINT_TASK_CLASS, 1002],
+        [SID, PREV_MAINT_DEF_CLASS, 1001],
+      ]);
+    });
+  });
+
+  describe('updateChecklist', () => {
+    beforeEach(() => {
+      gateway.findChecklist.mockResolvedValue({
+        _id: 7,
+        Description: 'Bombas',
+      });
+      gateway.findActivities.mockResolvedValue([
+        {
+          _id: 10,
+          Description: 'Presión',
+          ExecOrder: 1,
+          Type: CHECKLIST_FIELD_TYPES.NUMBER,
+        },
+        {
+          _id: 11,
+          Description: 'Fugas',
+          ExecOrder: 2,
+          Type: CHECKLIST_FIELD_TYPES.POS_NEG,
+        },
+      ]);
+    });
+
+    it('cambia, crea y borra según la lista completa', async () => {
+      await service.updateChecklist(SID, 7, {
+        name: 'Bombas',
+        activities: [
+          { id: 11, name: 'Fugas', kind: 'posneg' },
+          { name: 'Ruido', kind: 'text' },
+        ],
+      });
+
+      expect(gateway.updateCard.mock.calls).toEqual([
+        [
+          SID,
+          PREV_MAINT_TASK_CLASS,
+          11,
+          {
+            Description: 'Fugas',
+            Type: CHECKLIST_FIELD_TYPES.POS_NEG,
+            ExecOrder: 1,
+          },
+        ],
+      ]);
+      expect(gateway.createCard).toHaveBeenCalledWith(
+        SID,
+        PREV_MAINT_TASK_CLASS,
+        {
+          PrevMaintDef: 7,
+          Description: 'Ruido',
+          ExecOrder: 2,
+          Type: CHECKLIST_FIELD_TYPES.TEXT,
+        },
+      );
+      expect(gateway.deleteCard.mock.calls).toEqual([
+        [SID, PREV_MAINT_TASK_CLASS, 10],
+      ]);
+    });
+
+    it('400 con una actividad de otro checklist, sin escribir nada', async () => {
+      await expect(
+        service.updateChecklist(SID, 7, {
+          activities: [{ id: 99, name: 'Ajena', kind: 'text' }],
+        }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(gateway.createCard).not.toHaveBeenCalled();
+      expect(gateway.updateCard).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('createPlan', () => {
+    const dto = (overrides: Record<string, unknown> = {}) => ({
+      name: 'Colectores',
+      siteId: 564939,
+      groupId: 595444,
+      checklistId: 7,
+      teamId: 2397132,
+      frequency: { every: 2, unit: 'months' as const },
+      firstDueDate: '2027-01-31',
+      endDate: null,
+      targets: [
+        { type: 'asset' as const, id: 1 },
+        { type: 'asset' as const, id: 5 },
+      ],
+      ...overrides,
+    });
+
+    beforeEach(() => {
+      gateway.findGroups.mockResolvedValue([
+        { _id: 595444, Code: 'R-SolarThermal' },
+        { _id: 2, Code: 'R-Units' },
+      ]);
+      gateway.findChecklist.mockResolvedValue({
+        _id: 7,
+        Description: 'Colectores',
+      });
+    });
+
+    it('crea el plan inactivo en KeepManual y guarda su lista, aunque un activo no sea del grupo', async () => {
+      await service.createPlan(SID, dto());
+
+      expect(gateway.createCard).toHaveBeenCalledWith(
+        SID,
+        PREV_MAINT_CONFIG_CLASS,
+        {
+          Name: 'Colectores',
+          Active: false,
+          ModifyAction: MODIFY_ACTION_KEEP_MANUAL,
+          Site: 564939,
+          CISubset: 595444,
+          PrevMaintDef: 7,
+          Team: 2397132,
+          Frequency: 2,
+          FrequencyUM: FREQUENCY_UNIT_IDS.MONTHS,
+          FirstDueExecDate: '2027-01-31T12:00:00-05:00',
+          EndValidityDate: null,
+        },
+      );
+      expect(
+        planTargets.rows.map((row) => [
+          row.configId,
+          row.targetType,
+          row.targetId,
+        ]),
+      ).toEqual([
+        ['1001', 'asset', '1'],
+        ['1001', 'asset', '5'],
+      ]);
+    });
+
+    it('400 si mezcla clases de activo, o si el tipo no es el del grupo', async () => {
+      await expect(
+        service.createPlan(
+          SID,
+          dto({
+            targets: [
+              { type: 'asset', id: 1 },
+              { type: 'asset', id: 4 },
+            ],
+          }),
+        ),
+      ).rejects.toThrow('mismo tipo');
+      await expect(
+        service.createPlan(SID, dto({ targets: [{ type: 'unit', id: 1 }] })),
+      ).rejects.toThrow('solo admite activos');
+      await expect(
+        service.createPlan(SID, dto({ targets: [{ type: 'asset', id: 404 }] })),
+      ).rejects.toThrow('404');
+      expect(gateway.createCard).not.toHaveBeenCalled();
+    });
+
+    it('400 si la fecha de fin es anterior al primer tramo', async () => {
+      await expect(
+        service.createPlan(SID, dto({ endDate: '2027-01-01' })),
+      ).rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    it('si no se guarda la lista, borra el plan', async () => {
+      planTargets.insert.mockRejectedValueOnce(new Error('db caída'));
+
+      await expect(service.createPlan(SID, dto())).rejects.toBeInstanceOf(
+        InternalServerErrorException,
+      );
+      expect(gateway.deleteCard).toHaveBeenCalledWith(
+        SID,
+        PREV_MAINT_CONFIG_CLASS,
+        1001,
+      );
+    });
+  });
+
+  describe('updatePlan', () => {
+    it('con preventivos, no cambia la frecuencia ni acorta el fin', async () => {
+      await expect(
+        service.updatePlan(SID, 100, {
+          frequency: { every: 1, unit: 'months' },
+        }),
+      ).rejects.toBeInstanceOf(ConflictException);
+      await expect(
+        service.updatePlan(SID, 100, { endDate: '2027-05-31' }),
+      ).rejects.toThrow('solo se puede alargar');
+      expect(gateway.updateCard).not.toHaveBeenCalled();
+    });
+
+    it('con preventivos, cambia nombre y equipo, y alarga el fin', async () => {
+      await service.updatePlan(SID, 100, {
+        name: 'Colectores H5',
+        teamId: 9,
+        endDate: '2027-12-31',
+      });
+
+      expect(gateway.updateCard).toHaveBeenCalledWith(
+        SID,
+        PREV_MAINT_CONFIG_CLASS,
+        100,
+        {
+          Name: 'Colectores H5',
+          Team: 9,
+          Frequency: 2,
+          FrequencyUM: FREQUENCY_UNIT_IDS.MONTHS,
+          FirstDueExecDate: '2027-01-13T12:00:00-05:00',
+          EndValidityDate: '2027-12-31T12:00:00-05:00',
+        },
+      );
+    });
+
+    it('409 si el plan no está en KeepManual', async () => {
+      gateway.findPlan.mockResolvedValue(plan({ ModifyAction: 1 }));
+      await expect(
+        service.updatePlan(SID, 100, { name: 'X' }),
+      ).rejects.toBeInstanceOf(ConflictException);
+    });
+
+    it('un plan que cubría su grupo pasa a lista: lo previo vale desde siempre', async () => {
+      await service.updatePlan(SID, 100, {
+        targets: [
+          { type: 'asset', id: 1 },
+          { type: 'asset', id: 2 },
+          { type: 'asset', id: 5 },
+        ],
+      });
+
+      const byTarget = new Map(
+        planTargets.rows.map((row) => [row.targetId, row]),
+      );
+      expect([...byTarget.keys()].sort()).toEqual(['1', '2', '3', '5']);
+      expect(byTarget.get('1')?.addedAt).toEqual(new Date(0));
+      expect(byTarget.get('3')?.removedAt).toBeInstanceOf(Date);
+      expect(byTarget.get('5')?.removedAt).toBeNull();
+    });
+  });
+
+  describe('getPlanTargets con lista', () => {
+    it('cuenta cada activo en los tramos en que estuvo en la lista', async () => {
+      planTargets.rows.push(
+        {
+          id: '1',
+          configId: '100',
+          targetType: 'asset',
+          targetId: '1',
+          addedAt: new Date(0),
+          removedAt: null,
+        },
+        // Quitado hoy: aún cuenta en el tramo actual.
+        {
+          id: '2',
+          configId: '100',
+          targetType: 'asset',
+          targetId: '3',
+          addedAt: new Date(0),
+          removedAt: new Date('2026-12-14T15:00:00Z'),
+        },
+        // Agregado en el segundo tramo.
+        {
+          id: '3',
+          configId: '100',
+          targetType: 'asset',
+          targetId: '5',
+          addedAt: new Date('2027-02-01T15:00:00Z'),
+          removedAt: null,
+        },
+      );
+
+      const current = await service.getPlanTargets(SID, 100, 0);
+      const next = await service.getPlanTargets(SID, 100, 1);
+
+      expect(current.data.targets.map((target) => target.id).sort()).toEqual([
+        1, 3,
+      ]);
+      expect(next.data.targets.map((target) => target.id).sort()).toEqual([
+        1, 5,
+      ]);
+      expect(gateway.findGroupAssets).not.toHaveBeenCalled();
     });
   });
 });

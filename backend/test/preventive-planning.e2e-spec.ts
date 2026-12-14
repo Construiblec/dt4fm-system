@@ -1,5 +1,6 @@
 import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
+import { DataSource } from 'typeorm';
 import {
   FREQUENCY_UNIT_IDS,
   MODIFY_ACTION_KEEP_MANUAL,
@@ -159,5 +160,95 @@ describe('PreventivePlanningController (e2e)', () => {
     const { body } = await get('/plans').expect(502);
 
     expect(JSON.stringify(body)).not.toMatch(/ECONNRESET|svc-interno/);
+  });
+
+  describe('escritura', () => {
+    const PLAN_ID = 990001;
+    const send = (method: 'post' | 'put', path: string, body: object) =>
+      request(app.getHttpServer())
+        [method](`${BASE}${path}`)
+        .set('authorization', 'mock-session-id')
+        .send(body);
+    const cleanup = () =>
+      app
+        .get(DataSource)
+        .query('DELETE FROM preventive_plan_target WHERE config_id = $1', [
+          PLAN_ID,
+        ]);
+    const planBody = {
+      name: 'Colectores',
+      siteId: 564939,
+      groupId: 595444,
+      checklistId: 7,
+      teamId: 2397132,
+      frequency: { every: 1, unit: 'months' },
+      firstDueDate: '2030-01-31',
+      targets: [{ type: 'asset', id: 1 }],
+    };
+
+    beforeEach(cleanup);
+    afterEach(async () => {
+      delete process.env.PREVENTIVE_PLANNING_ENABLED;
+      await cleanup();
+    });
+
+    it('503 con el interruptor apagado, sin tocar openMAINT', async () => {
+      await send('post', '/plans', planBody).expect(503);
+      expect(
+        mocks.preventivePlanningOpenmaint.createCard,
+      ).not.toHaveBeenCalled();
+    });
+
+    it('400 con un cuerpo no válido', async () => {
+      process.env.PREVENTIVE_PLANNING_ENABLED = 'true';
+
+      await send('post', '/checklists', { name: 'X', activities: [] }).expect(
+        400,
+      );
+      await send('post', '/plans', {
+        ...planBody,
+        firstDueDate: '31/01/2030',
+      }).expect(400);
+      await send('put', '/plans/100', {
+        targets: [{ type: 'room', id: 1 }],
+      }).expect(400);
+    });
+
+    it('crea un plan con su lista y la lectura la usa', async () => {
+      process.env.PREVENTIVE_PLANNING_ENABLED = 'true';
+      const gateway = mocks.preventivePlanningOpenmaint;
+      gateway.findGroups.mockResolvedValue([
+        { _id: 595444, Code: 'R-SolarThermal' },
+      ]);
+      gateway.findChecklist.mockResolvedValueOnce({ _id: 7 });
+      gateway.findBuildingAssets.mockResolvedValue([
+        {
+          _id: 1,
+          _type: 'SolarThermal',
+          Code: '1',
+          Description: 'Colector : H5-1',
+        },
+        {
+          _id: 2,
+          _type: 'SolarThermal',
+          Code: '2',
+          Description: 'Colector : H5-2',
+        },
+      ]);
+      gateway.createCard.mockResolvedValueOnce(PLAN_ID);
+      gateway.findPlan.mockResolvedValue(plan({ _id: PLAN_ID }));
+
+      await send('post', '/plans', planBody).expect(201);
+
+      const { body } = await get(`/plans/${PLAN_ID}/targets`).expect(200);
+      expect(
+        body.data.targets.map((target: { id: number }) => target.id),
+      ).toEqual([1]);
+      expect(gateway.findGroupAssets).not.toHaveBeenCalled();
+
+      gateway.findGroups.mockResolvedValue([]);
+      gateway.findBuildingAssets.mockResolvedValue([]);
+      gateway.findPlan.mockResolvedValue(null);
+    });
   });
 });

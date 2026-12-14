@@ -68,6 +68,8 @@ export type PlanCard = {
 /** Activo, unidad o área común que atiende un plan. */
 export type TargetCard = {
   _id: number;
+  /** Clase del activo (`Shower`, `WaterPump`…): un plan admite una sola. */
+  _type?: string;
   Code?: string | null;
   Description?: string | null;
   Building?: number | null;
@@ -76,7 +78,24 @@ export type TargetCard = {
   DisposalDate?: string | null;
 };
 
+/** Sistema del edificio (`System` y sus subclases). */
+export type SystemCard = {
+  _id: number;
+  _type?: string;
+  Code?: string | null;
+  Description?: string | null;
+};
+
+type RelationRow = {
+  _type?: string;
+  _sourceId?: number;
+  _destinationId?: number;
+};
+
 type CardsResponse<T> = { data?: T[]; meta?: { total?: number } };
+
+/** Dominio 1:N que une un sistema con los activos que lo forman. */
+const SYSTEM_ASSET_DOMAIN = 'SystemPlantAsset';
 
 const PAGE_SIZE = 500;
 /** Tope de seguridad por si un filtro falla y la clase se recorre entera. */
@@ -99,7 +118,7 @@ const TARGET_CLASSES: Record<PreventiveTargetType, string> = {
   common_area: 'CommonAreas',
 };
 
-/** Lecturas de openMAINT para planificar preventivos, siempre con la sesión del usuario. */
+/** openMAINT para planificar preventivos, siempre con la sesión del usuario. */
 @Injectable()
 export class PreventivePlanningOpenmaintService {
   constructor(private readonly client: OpenmaintClient) {}
@@ -151,6 +170,79 @@ export class PreventivePlanningOpenmaintService {
       equalsCondition('CISubset', groupId),
       nullCondition('DisposalDate', true),
     ]);
+  }
+
+  /** Activos vigentes del edificio, estén o no en un grupo. */
+  findBuildingAssets(
+    sessionId: string,
+    buildingId: number,
+  ): Promise<TargetCard[]> {
+    return this.cards(sessionId, TARGET_CLASSES.asset, [
+      equalsCondition('Building', buildingId),
+      nullCondition('DisposalDate', true),
+    ]);
+  }
+
+  findSystems(sessionId: string, buildingId: number): Promise<SystemCard[]> {
+    return this.cards(sessionId, 'System', [
+      equalsCondition('Building', buildingId),
+    ]);
+  }
+
+  /** Ids de los activos que forman el sistema. */
+  async findSystemAssetIds(
+    sessionId: string,
+    systemId: number,
+  ): Promise<number[]> {
+    const response = (await this.client.get(
+      `/classes/System/cards/${systemId}/relations`,
+      sessionId,
+    )) as CardsResponse<RelationRow>;
+    if (!Array.isArray(response.data)) {
+      throw new Error('openMAINT respondió sin listado');
+    }
+    return response.data
+      .filter((row) => row._type === SYSTEM_ASSET_DOMAIN)
+      .map((row) =>
+        row._sourceId === systemId ? row._destinationId : row._sourceId,
+      )
+      .filter((id): id is number => typeof id === 'number');
+  }
+
+  /** Crea una tarjeta y devuelve su id. */
+  async createCard(
+    sessionId: string,
+    className: string,
+    body: Record<string, unknown>,
+  ): Promise<number> {
+    const response = (await this.client.post(
+      `/classes/${className}/cards`,
+      body,
+      sessionId,
+    )) as { data?: { _id?: number } };
+    const id = response.data?._id;
+    if (typeof id !== 'number') {
+      throw new Error(`openMAINT no devolvió el id de la tarjeta ${className}`);
+    }
+    return id;
+  }
+
+  /** PUT parcial: openMAINT conserva los atributos que no llegan. */
+  async updateCard(
+    sessionId: string,
+    className: string,
+    id: number,
+    body: Record<string, unknown>,
+  ): Promise<void> {
+    await this.client.put(`/classes/${className}/cards/${id}`, body, sessionId);
+  }
+
+  async deleteCard(
+    sessionId: string,
+    className: string,
+    id: number,
+  ): Promise<void> {
+    await this.client.delete(`/classes/${className}/cards/${id}`, sessionId);
   }
 
   findSpaces(

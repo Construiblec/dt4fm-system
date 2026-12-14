@@ -1,11 +1,15 @@
 import {
+  Body,
   Controller,
   ForbiddenException,
   Get,
   Headers,
   Param,
+  Post,
+  Put,
   Query,
   UnauthorizedException,
+  UseGuards,
   ValidationPipe,
 } from '@nestjs/common';
 import {
@@ -24,6 +28,13 @@ import {
   SiteQueryDto,
   TargetHistoryQueryDto,
 } from './dto/planning-queries.dto';
+import {
+  CreateChecklistDto,
+  CreatePlanDto,
+  UpdateChecklistDto,
+  UpdatePlanDto,
+} from './dto/planning-writes.dto';
+import { PreventivePlanningEnabledGuard } from './guards/preventive-planning-enabled.guard';
 import { PreventivePlanningService } from './preventive-planning.service';
 
 const query = () => new ValidationPipe({ transform: true, whitelist: true });
@@ -72,6 +83,71 @@ export class PreventivePlanningController {
   ) {
     await this.authorize(sessionId);
     return this.service.getChecklist(sessionId, id);
+  }
+
+  @Post('checklists')
+  @UseGuards(PreventivePlanningEnabledGuard)
+  @ApiOperation({ summary: 'Crea un checklist con sus actividades, en orden' })
+  @ApiResponse({ status: 503, description: 'Planificación apagada' })
+  async createChecklist(
+    @Headers('authorization') sessionId: string,
+    @Body() dto: CreateChecklistDto,
+  ) {
+    await this.authorize(sessionId);
+    return this.service.createChecklist(sessionId, dto);
+  }
+
+  @Put('checklists/:id')
+  @UseGuards(PreventivePlanningEnabledGuard)
+  @ApiOperation({
+    summary: 'Cambia el nombre o las actividades de un checklist',
+    description:
+      'Solo afecta a los preventivos que aún no pasan a aceptación: los demás guardan su copia.',
+  })
+  @ApiResponse({ status: 404, description: 'No encontrado' })
+  @ApiResponse({ status: 503, description: 'Planificación apagada' })
+  async updateChecklist(
+    @Headers('authorization') sessionId: string,
+    @Param('id', PositiveIntPipe) id: number,
+    @Body() dto: UpdateChecklistDto,
+  ) {
+    await this.authorize(sessionId);
+    return this.service.updateChecklist(sessionId, id, dto);
+  }
+
+  @Post('plans')
+  @UseGuards(PreventivePlanningEnabledGuard)
+  @ApiOperation({
+    summary: 'Crea un plan con su lista de activos o espacios',
+    description:
+      'El plan queda inactivo y en `KeepManual`: openMAINT no crea sus órdenes.',
+  })
+  @ApiResponse({ status: 503, description: 'Planificación apagada' })
+  async createPlan(
+    @Headers('authorization') sessionId: string,
+    @Body() dto: CreatePlanDto,
+  ) {
+    await this.authorize(sessionId);
+    return this.service.createPlan(sessionId, dto);
+  }
+
+  @Put('plans/:id')
+  @UseGuards(PreventivePlanningEnabledGuard)
+  @ApiOperation({
+    summary: 'Cambia un plan',
+    description:
+      'Con preventivos creados no cambian la frecuencia ni el primer tramo, y la fecha de fin solo se alarga.',
+  })
+  @ApiResponse({ status: 404, description: 'No encontrado' })
+  @ApiResponse({ status: 409, description: 'Cambio no permitido' })
+  @ApiResponse({ status: 503, description: 'Planificación apagada' })
+  async updatePlan(
+    @Headers('authorization') sessionId: string,
+    @Param('id', PositiveIntPipe) id: number,
+    @Body() dto: UpdatePlanDto,
+  ) {
+    await this.authorize(sessionId);
+    return this.service.updatePlan(sessionId, id, dto);
   }
 
   @Get('plans')
