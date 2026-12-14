@@ -20,6 +20,7 @@ import { PreventiveMaintenanceModule } from './modules/preventive-maintenance/pr
 import { CorrectiveMaintenanceModule } from './modules/corrective-maintenance/corrective-maintenance.module';
 import { MaintenanceApiModule } from './modules/maintenance-api/maintenance-api.module';
 import { MaintenanceSupervisionModule } from './modules/maintenance-supervision/maintenance-supervision.module';
+import { PreventivePlanningModule } from './modules/preventive-planning/preventive-planning.module';
 import { PasswordRecoveryModule } from './modules/password-recovery/password-recovery.module';
 import { AccessControlModule } from './modules/access-control/access-control.module';
 import { PushNotificationsModule } from './modules/push-notifications/push-notifications.module';
@@ -43,6 +44,7 @@ import { VideoSurveillanceModule } from './modules/video-surveillance/video-surv
     IotAlarmsModule,
     PreventiveMaintenanceModule,
     MaintenanceSupervisionModule,
+    PreventivePlanningModule,
     CorrectiveMaintenanceModule,
     BuildingsModule,
     CleaningTasksModule,

@@ -175,6 +175,21 @@ export type CorrectiveMaintOpenmaintServiceMock = ReturnType<
   typeof createCorrectiveMaintOpenmaintServiceMock
 >;
 
+// ─── PreventivePlanningOpenmaintService ─────────────────────────────────────
+
+export const createPreventivePlanningOpenmaintServiceMock = () => ({
+  findGroups: jest.fn().mockResolvedValue([]),
+  findChecklists: jest.fn().mockResolvedValue([]),
+  findChecklist: jest.fn().mockResolvedValue(null),
+  findActivities: jest.fn().mockResolvedValue([]),
+  findPlans: jest.fn().mockResolvedValue([]),
+  findPlan: jest.fn().mockResolvedValue(null),
+  findGroupAssets: jest.fn().mockResolvedValue([]),
+  findSpaces: jest.fn().mockResolvedValue([]),
+  findTarget: jest.fn().mockResolvedValue(null),
+  findPlanPreventives: jest.fn().mockResolvedValue([]),
+});
+
 // ─── EquipmentOpenmaintService ──────────────────────────────────────────────
 
 export const createEquipmentOpenmaintServiceMock = () => ({
