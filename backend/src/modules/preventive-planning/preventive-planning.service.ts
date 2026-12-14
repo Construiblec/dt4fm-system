@@ -39,6 +39,8 @@ import {
 import {
   ACTIVITY_TYPES,
   OPEN_PLAN_HORIZON_MONTHS,
+  PLAN_DURATION,
+  PLAN_FOREWARN,
   PLAN_READ_CONCURRENCY,
   TARGET_TYPE_BY_PATH,
 } from './constants/planning.constants';
@@ -672,6 +674,8 @@ export class PreventivePlanningService {
           CISubset: dto.groupId,
           PrevMaintDef: dto.checklistId,
           Team: dto.teamId,
+          Forewarn: PLAN_FOREWARN,
+          Duration: PLAN_DURATION,
           ...this.scheduleBody(schedule),
         }),
       'No se pudo crear el plan',

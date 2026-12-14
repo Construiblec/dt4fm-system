@@ -36,3 +36,12 @@ export const OPEN_PLAN_HORIZON_MONTHS = 12;
 
 /** Planes cuyo avance se calcula a la vez en el listado. */
 export const PLAN_READ_CONCURRENCY = 4;
+
+/**
+ * `Forewarn` y `Duration` son obligatorios en `PrevMaintConfig`: openMAINT los
+ * usa para calcular `FirstExpExecDate` y `FirstOpeningDate`, que la app no lee.
+ * shortcut: valores fijos sin contrastar con los planes del clon; ajustarlos si
+ * el VPS muestra otras unidades o valores.
+ */
+export const PLAN_FOREWARN = 0;
+export const PLAN_DURATION = 1;

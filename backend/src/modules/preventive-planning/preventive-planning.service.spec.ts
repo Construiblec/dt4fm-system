@@ -740,6 +740,8 @@ describe('PreventivePlanningService', () => {
           CISubset: 595444,
           PrevMaintDef: 7,
           Team: 2397132,
+          Forewarn: 0,
+          Duration: 1,
           Frequency: 2,
           FrequencyUM: FREQUENCY_UNIT_IDS.MONTHS,
           FirstDueExecDate: '2027-01-31T12:00:00-05:00',
