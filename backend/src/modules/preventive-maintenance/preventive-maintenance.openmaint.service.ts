@@ -4,6 +4,7 @@ import {
   composeFilter,
   equalsCondition,
   instantRange,
+  nullCondition,
   type FilterCondition,
   type InstantRange,
 } from '../../common/integrations/maint-filter.util';
@@ -49,11 +50,18 @@ export type PreventiveMaintCard = {
   /** Plan preventivo del que se generó la instancia */
   PrevMaintConfig?: number | null;
   _PrevMaintConfig_description?: string | null;
-  /** Equipo/activo sobre el que se ejecuta el mantenimiento */
+  /** Grupo de equipos o de espacios del plan */
   CISubset?: number | null;
   _CISubset_description?: string | null;
   CI?: number | null;
   _CI_description?: string | null;
+  /** Activo o espacio de un preventivo individual; como mucho uno tiene valor */
+  Asset?: number | null;
+  _Asset_description?: string | null;
+  Unit?: number | null;
+  _Unit_description?: string | null;
+  CommonArea?: number | null;
+  _CommonArea_description?: string | null;
   OpeningDate?: string | null;
   ExpExecStartDate?: string | null;
   DueExecEndDate?: string | null;
@@ -193,9 +201,11 @@ export type FindByAssigneeOptions = {
 };
 
 export type FindByEquipmentOptions = FindByAssigneeOptions & {
-  /** Atributo por el que enlaza el equipo: `CISubset` o `CI` */
+  /** Atributo por el que enlaza el equipo: `Asset`, `Unit`, `CommonArea`, `CISubset` o `CI` */
   equipmentAttr: string;
   equipmentId: number;
+  /** Suma los preventivos de este grupo que lo cubrían entero, sin activo ni espacio propio. */
+  wholeGroupId?: number | null;
 };
 
 export type FindAllOptions = FindByAssigneeOptions & {
@@ -252,7 +262,7 @@ export type PreventiveSearchOptions = {
   teamId?: number;
   /** `Site` */
   buildingId?: number;
-  /** `CI` */
+  /** `Asset` o `CI` */
   assetId?: number;
   /** `PrevMaintConfig` */
   planId?: number;
@@ -433,11 +443,13 @@ export class PreventiveMaintenanceOpenmaintService {
     {
       equipmentAttr,
       equipmentId,
+      wholeGroupId,
       limit,
       offset,
       statusIds,
     }: FindByEquipmentOptions,
   ): Promise<PreventiveMaintCardsResponse> {
+    const equipment = this.equals(equipmentAttr, equipmentId);
     const params = new URLSearchParams({
       include_tasklist: 'false',
       onlyGridAttrs: 'true',
@@ -446,14 +458,17 @@ export class PreventiveMaintenanceOpenmaintService {
       sort: JSON.stringify([{ property: 'Sorting', direction: 'DESC' }]),
       filter: JSON.stringify(
         this.buildFilter([
-          this.equals(equipmentAttr, equipmentId),
+          wholeGroupId == null
+            ? equipment
+            : { or: [equipment, this.wholeGroupCondition(wholeGroupId)] },
           this.statusCondition(statusIds),
         ]),
       ),
     });
 
     this.logger.log(
-      `Consultando historial de preventivos con ${equipmentAttr}=${equipmentId}`,
+      `Consultando historial de preventivos con ${equipmentAttr}=${equipmentId}` +
+        (wholeGroupId == null ? '' : ` o el grupo ${wholeGroupId} entero`),
     );
 
     return (await this.client.get(
@@ -749,6 +764,18 @@ export class PreventiveMaintenanceOpenmaintService {
     return equalsCondition(attribute, value);
   }
 
+  /** Preventivos del grupo sin activo ni espacio propio: los de un plan sobre todo el grupo. */
+  private wholeGroupCondition(groupId: number): FilterCondition {
+    return {
+      and: [
+        this.equals('CISubset', groupId),
+        nullCondition('Asset', true),
+        nullCondition('Unit', true),
+        nullCondition('CommonArea', true),
+      ],
+    };
+  }
+
   private buildSearchFilter(
     options: PreventiveSearchOptions,
     hidden: FilterCondition[] = [],
@@ -777,7 +804,14 @@ export class PreventiveMaintenanceOpenmaintService {
       optional('Team', options.teamId),
       optional('Site', options.buildingId),
       ...hidden,
-      optional('CI', options.assetId),
+      options.assetId === undefined
+        ? null
+        : {
+            or: [
+              this.equals('Asset', options.assetId),
+              this.equals('CI', options.assetId),
+            ],
+          },
       optional('PrevMaintConfig', options.planId),
       instantRange('OpeningDate', options.opened),
       instantRange('ExpExecStartDate', options.planned),

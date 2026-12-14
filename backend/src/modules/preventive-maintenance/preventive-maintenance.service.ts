@@ -39,6 +39,10 @@ import {
   UploadedFile,
 } from './preventive-maintenance.openmaint.service';
 import { LookupOption, toLookupOption } from './utils/lookup-option.util';
+import {
+  preventiveEquipment,
+  preventiveEquipmentName,
+} from './utils/preventive-target.util';
 
 const IMAGE_FILE_REGEX = /\.(png|jpg|jpeg|webp)$/i;
 
@@ -364,7 +368,7 @@ export class PreventiveMaintenanceService {
     void this.pushDispatch.notifyPreventiveSuspended({
       id,
       assigneeName: card._Assignee_description,
-      assetName: card._CISubset_description ?? card._CI_description,
+      assetName: preventiveEquipmentName(card),
       buildingName: card._Site_description,
     });
 
@@ -410,14 +414,10 @@ export class PreventiveMaintenanceService {
     const limit = query.limit ?? 10;
     const card = await this.fetchCard(sessionId, id);
 
-    // `CISubset` es el equipo concreto; `CI` es el respaldo cuando el plan se
-    // definió sobre el activo genérico.
-    const equipmentAttr = card.CISubset != null ? 'CISubset' : 'CI';
-    const equipmentId = card.CISubset ?? card.CI ?? null;
-    const equipment =
-      card._CISubset_description ?? card._CI_description ?? null;
+    const found = preventiveEquipment(card);
+    const equipment = found?.name ?? null;
 
-    if (equipmentId === null) {
+    if (found === null) {
       return { success: true, data: [], meta: { total: 0, equipment: null } };
     }
 
@@ -425,8 +425,10 @@ export class PreventiveMaintenanceService {
 
     try {
       response = await this.openmaint.findByEquipment(sessionId, {
-        equipmentAttr,
-        equipmentId,
+        equipmentAttr: found.attr,
+        equipmentId: found.id,
+        // Un activo o espacio también hereda los preventivos de su grupo entero.
+        wholeGroupId: found.type === null ? null : card.CISubset,
         // Uno de más: el propio mantenimiento puede caer dentro de la página
         limit: limit + 1,
         offset: 0,
@@ -1045,7 +1047,7 @@ export class PreventiveMaintenanceService {
       isClosed,
       isOverdue: this.isOverdue(dueDate, isClosed),
       site: card._Site_description ?? null,
-      equipment: card._CISubset_description ?? card._CI_description ?? null,
+      equipment: preventiveEquipmentName(card),
       plan: card._PrevMaintConfig_description ?? null,
       team: card._Team_description ?? null,
       assignee: card._Assignee_description ?? null,

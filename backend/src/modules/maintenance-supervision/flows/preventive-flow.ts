@@ -15,6 +15,10 @@ import {
   PreventiveMaintCard,
   PreventiveMaintenanceOpenmaintService,
 } from '../../preventive-maintenance/preventive-maintenance.openmaint.service';
+import {
+  preventiveEquipment,
+  preventiveTarget,
+} from '../../preventive-maintenance/utils/preventive-target.util';
 import type {
   MaintenancePlanFields,
   MaintenancePlanWarning,
@@ -309,6 +313,11 @@ export class PreventiveFlow implements MaintenanceWriteFlow<PreventiveMaintCard>
     const code = card._ProcessStatus_code ?? null;
     const isClosed = isClosedFlow(card._FlowStatus_code);
     const dueDate = card.DueExecEndDate ?? null;
+    const target = preventiveTarget(card);
+    const space =
+      target?.type === 'unit' || target?.type === 'common_area' ? target : null;
+    // En un preventivo de un espacio, el grupo del plan no es un activo.
+    const equipment = space ? null : preventiveEquipment(card);
 
     return {
       kind: 'preventive',
@@ -329,9 +338,10 @@ export class PreventiveFlow implements MaintenanceWriteFlow<PreventiveMaintCard>
       actualStartTime: card.ExecStartDate ?? null,
       actualEndTime: card.ExecEndDate ?? null,
       warnings: [],
-      asset: card.CISubset
-        ? toRef(card.CISubset, card._CISubset_description)
-        : toRef(card.CI, card._CI_description),
+      asset: equipment && toRef(equipment.id, equipment.name),
+      unit: space?.type === 'unit' ? toRef(space.id, space.name) : null,
+      commonArea:
+        space?.type === 'common_area' ? toRef(space.id, space.name) : null,
       plan: toRef(card.PrevMaintConfig, card._PrevMaintConfig_description),
       dueDate,
       isOverdue: isOverdueDate(dueDate, isClosed),

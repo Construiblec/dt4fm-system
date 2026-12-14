@@ -141,7 +141,7 @@ Solo en preventivos:
 
 | Parámetro | Valor | Filtra por |
 |---|---|---|
-| `assetId` | Entero ≥ 1 | Activo principal de la orden. Si `asset` de la ficha es un subconjunto del activo, su id no sirve como filtro |
+| `assetId` | Entero ≥ 1 | Activo de la orden. Si `asset` de la ficha es un grupo de activos, su id no sirve como filtro |
 | `planId` | Entero ≥ 1 | Plan de mantenimiento que generó la orden |
 | `dueFrom` / `dueTo` | Instante | Fecha límite de ejecución |
 
@@ -200,7 +200,8 @@ Solo en preventivos:
 
 | Campo | Qué es | Qué significa `null` |
 |---|---|---|
-| `asset` | Activo, o subconjunto del activo si la orden apunta a uno. En ese caso el id es el del subconjunto y **no sirve** como `assetId` del filtro | Sin activo |
+| `asset` | Activo de la orden. Si la orden cubre un grupo de activos entero, es ese grupo, y su id **no sirve** como `assetId` del filtro | Sin activo, o la orden es de un espacio |
+| `unit`, `commonArea` | Unidad o área común, si la orden es de un espacio. Como mucho uno de `asset`, `unit` y `commonArea` tiene valor | La orden no es de ese espacio |
 | `plan` | Plan de mantenimiento que generó la orden | Sin plan |
 | `dueDate` | Fecha límite de ejecución | Sin fecha límite |
 | `isOverdue` | `true` si sigue abierta y `dueDate` ya pasó | — |

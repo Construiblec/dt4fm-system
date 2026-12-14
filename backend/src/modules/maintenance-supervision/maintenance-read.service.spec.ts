@@ -245,6 +245,38 @@ describe('MaintenanceReadService', () => {
       expect(items[1]).toMatchObject({ asset: { id: 41, name: 'Bomba 2' } });
     });
 
+    it('un preventivo por activo o por espacio muestra ese activo o espacio, no el grupo', async () => {
+      preventiveGateway.search.mockResolvedValue({
+        data: [
+          preventive(7, { Asset: 594349, _Asset_description: 'H5-2' }),
+          preventive(8, { Unit: 654953, _Unit_description: 'R305' }),
+          preventive(9, { CommonArea: 77, _CommonArea_description: 'Lobby' }),
+        ],
+        meta: { total: 3 },
+      });
+
+      const { items } = await service.list('preventive', {
+        limit: 50,
+        offset: 0,
+      });
+
+      expect(items[0]).toMatchObject({
+        asset: { id: 594349, name: 'H5-2' },
+        unit: null,
+        commonArea: null,
+      });
+      expect(items[1]).toMatchObject({
+        asset: null,
+        unit: { id: 654953, name: 'R305' },
+        commonArea: null,
+      });
+      expect(items[2]).toMatchObject({
+        asset: null,
+        unit: null,
+        commonArea: { id: 77, name: 'Lobby' },
+      });
+    });
+
     it('un listado sin data es un fallo, no una lista vacía', async () => {
       correctiveGateway.search.mockResolvedValue({});
 

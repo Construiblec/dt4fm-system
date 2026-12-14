@@ -305,7 +305,9 @@ describe('CorrectiveDocumentsService', () => {
       expect(preventive.findByEquipment).toHaveBeenCalledWith(
         SESSION_ID,
         expect.objectContaining({
-          equipmentAttr: 'CISubset',
+          equipmentAttr: 'Asset',
+          equipmentId: 3209930,
+          wholeGroupId: 3209399,
           statusIds: [PM_STATUS_IDS.COMPLETED],
         }),
       );

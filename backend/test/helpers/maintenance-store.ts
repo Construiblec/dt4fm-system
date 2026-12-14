@@ -536,7 +536,9 @@ export class MaintenanceStore {
         (card) =>
           (o.status === undefined ||
             PM_STATUS_CODE_TO_NAME[card._ProcessStatus_code] === o.status) &&
-          (o.assetId === undefined || card.CI === o.assetId) &&
+          (o.assetId === undefined ||
+            card.Asset === o.assetId ||
+            card.CI === o.assetId) &&
           (o.planId === undefined || card.PrevMaintConfig === o.planId) &&
           inRange(card.DueExecEndDate, o.due) &&
           this.common(card, o),

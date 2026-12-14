@@ -25,6 +25,7 @@ import { OpenmaintService } from '../../integrations/openmaint/openmaint.service
 import { CleaningTasksSessionService } from '../cleaning-tasks/cleaning-tasks.session.service';
 import type { CorrectiveMaintCard } from './corrective-maint.openmaint.service';
 import type { PreventiveMaintCard } from '../preventive-maintenance/preventive-maintenance.openmaint.service';
+import { preventiveEquipmentName } from '../preventive-maintenance/utils/preventive-target.util';
 import { PushDispatchService } from '../push-notifications/push-dispatch.service';
 import type {
   FlowOutcome,
@@ -652,19 +653,14 @@ export class MaintenancePlanningService implements MaintenancePlanningContract {
   /** Fire-and-forget: el aviso nunca cambia el resultado. */
   private notifyAssigned(kind: MaintenanceKind, card: Card): void {
     if (kind === 'preventive') {
-      const {
-        _id,
-        Assignee,
-        _CISubset_description,
-        _CI_description,
-        _Site_description,
-      } = card as PreventiveMaintCard;
+      const preventive = card as PreventiveMaintCard;
+      const { _id, Assignee, _Site_description } = preventive;
       if (!Assignee) return;
       this.send(kind, _id, () =>
         this.push.notifyPreventiveAssigned({
           id: _id,
           assigneeId: Assignee,
-          assetName: _CISubset_description ?? _CI_description,
+          assetName: preventiveEquipmentName(preventive),
           buildingName: _Site_description,
         }),
       );
@@ -698,9 +694,7 @@ export class MaintenancePlanningService implements MaintenancePlanningContract {
     const place =
       kind === 'preventive'
         ? {
-            assetName:
-              (card as PreventiveMaintCard)._CISubset_description ??
-              (card as PreventiveMaintCard)._CI_description,
+            assetName: preventiveEquipmentName(card as PreventiveMaintCard),
             buildingName: (card as PreventiveMaintCard)._Site_description,
           }
         : {

@@ -234,7 +234,7 @@ export class CorrectiveDocumentsService {
       };
     }
 
-    const [correctives, byCi, bySubset] = await Promise.all([
+    const [correctives, byCi, byAsset] = await Promise.all([
       this.call(
         () =>
           this.corrective.findByAsset(sessionId, equipment._id, {
@@ -244,12 +244,17 @@ export class CorrectiveDocumentsService {
         'Error al consultar el historial del equipo en OpenMAINT',
       ),
       this.findPreventives(sessionId, 'CI', equipment._id, limit),
-      equipment.CISubset != null
-        ? this.findPreventives(sessionId, 'CISubset', equipment.CISubset, limit)
-        : Promise.resolve([] as PreventiveMaintCard[]),
+      // Los de este activo y los de su grupo entero; no los de otros activos del grupo.
+      this.findPreventives(
+        sessionId,
+        'Asset',
+        equipment._id,
+        limit,
+        equipment.CISubset,
+      ),
     ]);
 
-    const preventives = [...byCi, ...bySubset].filter(
+    const preventives = [...byCi, ...byAsset].filter(
       (card, index, all) =>
         all.findIndex((other) => other._id === card._id) === index,
     );
@@ -342,14 +347,16 @@ export class CorrectiveDocumentsService {
 
   private async findPreventives(
     sessionId: string,
-    equipmentAttr: 'CI' | 'CISubset',
+    equipmentAttr: 'CI' | 'Asset',
     equipmentId: number,
     limit: number,
+    wholeGroupId?: number | null,
   ): Promise<PreventiveMaintCard[]> {
     try {
       const response = await this.preventive.findByEquipment(sessionId, {
         equipmentAttr,
         equipmentId,
+        wholeGroupId,
         limit,
         offset: 0,
         statusIds: [PM_STATUS_IDS.COMPLETED],

@@ -38,7 +38,7 @@ describe('PreventiveMaintenanceOpenmaintService.search', () => {
     expect(filter).toEqual({});
   });
 
-  it('estado, activo y plan son condiciones equal', async () => {
+  it('estado y plan son condiciones equal; el activo se busca en Asset o CI', async () => {
     const { filter } = await query({
       status: 'Acceptance',
       assetId: 11,
@@ -53,7 +53,12 @@ describe('PreventiveMaintenanceOpenmaintService.search', () => {
           simple('ProcessStatus', 'equal', [String(PM_STATUS_IDS.ACCEPTANCE)]),
           simple('Team', 'equal', ['14']),
           simple('Site', 'equal', ['13']),
-          simple('CI', 'equal', ['11']),
+          {
+            or: [
+              simple('Asset', 'equal', ['11']),
+              simple('CI', 'equal', ['11']),
+            ],
+          },
           simple('PrevMaintConfig', 'equal', ['12']),
         ],
       },
@@ -96,6 +101,66 @@ describe('PreventiveMaintenanceOpenmaintService.search', () => {
     await expect(
       service.search('sid', { limit: 1, offset: 0, status: 'Assigned' }),
     ).rejects.toThrow('desconocido');
+  });
+});
+
+describe('PreventiveMaintenanceOpenmaintService.findByEquipment', () => {
+  const client = { get: jest.fn() };
+  const service = new PreventiveMaintenanceOpenmaintService(
+    client as never,
+    createTestDataVisibilityMock() as never,
+  );
+
+  const filterOf = async (options: Record<string, unknown>) => {
+    client.get.mockResolvedValue({ data: [] });
+    await service.findByEquipment('sid', {
+      equipmentAttr: 'Asset',
+      equipmentId: 594349,
+      limit: 11,
+      offset: 0,
+      statusIds: [PM_STATUS_IDS.COMPLETED],
+      ...options,
+    });
+    const [path] = client.get.mock.calls.at(-1) as [string];
+    return JSON.parse(
+      new URL(path, 'http://x').searchParams.get('filter') ?? '{}',
+    ) as unknown;
+  };
+
+  beforeEach(() => client.get.mockReset());
+
+  it('sin grupo filtra solo por el equipo', async () => {
+    expect(await filterOf({})).toEqual({
+      attribute: {
+        and: [
+          simple('Asset', 'equal', ['594349']),
+          simple('ProcessStatus', 'equal', [String(PM_STATUS_IDS.COMPLETED)]),
+        ],
+      },
+    });
+  });
+
+  it('con grupo suma los preventivos del grupo entero, sin activo ni espacio', async () => {
+    expect(await filterOf({ wholeGroupId: 595444 })).toEqual({
+      attribute: {
+        and: [
+          {
+            or: [
+              simple('Asset', 'equal', ['594349']),
+              {
+                and: [
+                  simple('CISubset', 'equal', ['595444']),
+                  simple('Asset', 'isnull'),
+                  simple('Unit', 'isnull'),
+                  simple('CommonArea', 'isnull'),
+                ],
+              },
+            ],
+          },
+          simple('ProcessStatus', 'equal', [String(PM_STATUS_IDS.COMPLETED)]),
+        ],
+      },
+    });
   });
 });
 

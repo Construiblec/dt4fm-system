@@ -921,10 +921,46 @@ describe('PreventiveMaintenanceService', () => {
       expect(openmaint.findByEquipment).toHaveBeenCalledWith(SESSION_ID, {
         equipmentAttr: 'CISubset',
         equipmentId: 4350444,
+        wholeGroupId: null,
         limit: 11,
         offset: 0,
         statusIds: [PM_STATUS_IDS.COMPLETED],
       });
+    });
+
+    it('en un preventivo de un activo busca ese activo y el grupo entero', async () => {
+      openmaint.findById.mockResolvedValue({
+        data: {
+          ...openmaintCard,
+          Asset: 594349,
+          _Asset_description: '4776907 - Colector solar : H5-2',
+        },
+      });
+
+      const result = await service.getEquipmentHistory(SESSION_ID, 4370994, {});
+
+      expect(openmaint.findByEquipment).toHaveBeenCalledWith(
+        SESSION_ID,
+        expect.objectContaining({
+          equipmentAttr: 'Asset',
+          equipmentId: 594349,
+          wholeGroupId: 4350444,
+        }),
+      );
+      expect(result.meta.equipment).toBe('4776907 - Colector solar : H5-2');
+    });
+
+    it('en un preventivo de una unidad busca esa unidad', async () => {
+      openmaint.findById.mockResolvedValue({
+        data: { ...openmaintCard, Unit: 654953, _Unit_description: 'R305' },
+      });
+
+      await service.getEquipmentHistory(SESSION_ID, 4370994, {});
+
+      expect(openmaint.findByEquipment).toHaveBeenCalledWith(
+        SESSION_ID,
+        expect.objectContaining({ equipmentAttr: 'Unit', equipmentId: 654953 }),
+      );
     });
 
     it('cae a CI cuando la tarjeta no tiene CISubset', async () => {
