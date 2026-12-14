@@ -141,6 +141,8 @@ export const createPreventiveMaintenanceOpenmaintServiceMock = () => ({
   findChecklistCard: jest.fn().mockResolvedValue({ data: [] }),
   updateChecklistCard: jest.fn().mockResolvedValue({ data: {} }),
   findTaskDefinition: jest.fn().mockResolvedValue({ data: {} }),
+  findCorrectivesOf: jest.fn().mockResolvedValue([]),
+  findCorrective: jest.fn().mockResolvedValue(null),
   findLookupValues: jest.fn().mockResolvedValue({
     data: [{ _id: 266683, description: 'Falta de repuesto', active: true }],
   }),

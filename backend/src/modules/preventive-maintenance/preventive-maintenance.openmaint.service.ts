@@ -275,6 +275,17 @@ export type PreventiveSearchOptions = {
 };
 
 const INSTANCES_PATH = `/processes/${PREVENTIVE_MAINT_PROCESS}/instances`;
+const CORRECTIVE_INSTANCES_PATH = '/processes/CorrectiveMaint/instances';
+
+/** Lo que hace falta de un correctivo para no duplicarlo. */
+export type LinkedCorrectiveCard = {
+  _id: number;
+  Number?: string | null;
+  ProcessStatus?: number | null;
+  Asset?: number | null;
+  Unit?: number | null;
+  CommonArea?: number | null;
+};
 
 /**
  * Gateway hacia el proceso `PreventiveMaint` de OpenMAINT.
@@ -485,6 +496,35 @@ export class PreventiveMaintenanceOpenmaintService {
       `${INSTANCES_PATH}/${id}`,
       sessionId,
     )) as PreventiveMaintCardResponse;
+  }
+
+  /** Correctivos abiertos desde un preventivo (`ParentProc`), en cualquier estado. */
+  async findCorrectivesOf(
+    sessionId: string,
+    preventiveId: number,
+  ): Promise<LinkedCorrectiveCard[]> {
+    const params = new URLSearchParams({
+      limit: '100',
+      filter: JSON.stringify(
+        composeFilter([equalsCondition('ParentProc', preventiveId)]),
+      ),
+    });
+    const response = (await this.client.get(
+      `${CORRECTIVE_INSTANCES_PATH}?${params.toString()}`,
+      sessionId,
+    )) as { data?: LinkedCorrectiveCard[] };
+    return response.data ?? [];
+  }
+
+  async findCorrective(
+    sessionId: string,
+    id: number,
+  ): Promise<LinkedCorrectiveCard | null> {
+    const response = (await this.client.get(
+      `${CORRECTIVE_INSTANCES_PATH}/${id}`,
+      sessionId,
+    )) as { data?: LinkedCorrectiveCard };
+    return response.data ?? null;
   }
 
   /** Instancia junto a su tarea activa, necesaria para avanzar el flujo. */

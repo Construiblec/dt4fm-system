@@ -87,6 +87,8 @@ describe('PreventiveMaintenanceService', () => {
       findChecklistCard: jest.fn(),
       updateChecklistCard: jest.fn(),
       findTaskDefinition: jest.fn(),
+      findCorrectivesOf: jest.fn(),
+      findCorrective: jest.fn(),
       findLookupValues: jest.fn(),
     };
 

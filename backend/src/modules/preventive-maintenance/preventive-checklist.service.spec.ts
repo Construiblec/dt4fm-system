@@ -110,6 +110,8 @@ describe('PreventiveChecklistService', () => {
       findTaskDefinition: jest.fn().mockResolvedValue({
         data: { _LookupType_description: 'COMMON - Currency' },
       }),
+      findCorrectivesOf: jest.fn(),
+      findCorrective: jest.fn(),
       findLookupValues: jest.fn().mockResolvedValue({
         data: outcomeLookupValues,
       }),

@@ -6,7 +6,10 @@ import {
   TestAppMocks,
 } from './helpers/test-app';
 import { preventiveResponse } from './fixtures/preventive.fixture';
-import { PM_STATUS_IDS } from '../src/modules/preventive-maintenance/constants/preventive-maint.constants';
+import {
+  PM_STATUS_IDS,
+  PmStatusId,
+} from '../src/modules/preventive-maintenance/constants/preventive-maint.constants';
 
 describe('PreventiveMaintenanceController (e2e)', () => {
   let app: INestApplication;
@@ -115,6 +118,101 @@ describe('PreventiveMaintenanceController (e2e)', () => {
         .post('/preventive-maintenance/999999/open')
         .set('authorization', 'mock-session-id')
         .expect(404);
+    });
+  });
+
+  describe('POST /preventive-maintenance/:id/corrective', () => {
+    const assetPreventive = (status: PmStatusId = PM_STATUS_IDS.EXECUTION) => ({
+      data: { ...preventiveResponse({ status }).data, Asset: 7001 },
+    });
+
+    it('201: crea el correctivo enlazado al preventivo y a su activo', async () => {
+      mocks.preventiveOpenmaint.findById.mockResolvedValueOnce(
+        assetPreventive(),
+      );
+      mocks.preventiveOpenmaint.findCorrective.mockResolvedValueOnce({
+        _id: 12345,
+        Number: 'CM.2026.0150',
+      });
+
+      const res = await request(app.getHttpServer())
+        .post('/preventive-maintenance/54321/corrective')
+        .set('authorization', 'mock-session-id')
+        .set('x-employee-id', '4567')
+        .send({ description: '  Fuga en la válvula  ' })
+        .expect(201);
+
+      expect(res.body.data).toEqual({
+        id: 12345,
+        number: 'CM.2026.0150',
+        created: true,
+      });
+      expect(
+        mocks.openmaint.createCorrectiveMaintIncident,
+      ).toHaveBeenCalledWith(
+        expect.objectContaining({
+          Site: 3019998,
+          Asset: 7001,
+          ParentProc: 54321,
+          Requester: 4567,
+          ShortDescr: 'Hallazgo en un preventivo',
+          ProcessNotes: expect.stringContaining('Fuga en la válvula\n\n'),
+        }),
+        'mock-session-id',
+      );
+    });
+
+    it('201: devuelve el correctivo abierto que ya existe sin crear otro', async () => {
+      mocks.preventiveOpenmaint.findById.mockResolvedValueOnce(
+        assetPreventive(),
+      );
+      mocks.preventiveOpenmaint.findCorrectivesOf.mockResolvedValueOnce([
+        {
+          _id: 888,
+          Number: 'CM.2026.0100',
+          ProcessStatus: 277461,
+          Asset: 7001,
+        },
+      ]);
+
+      const res = await request(app.getHttpServer())
+        .post('/preventive-maintenance/54321/corrective')
+        .set('authorization', 'mock-session-id')
+        .set('x-employee-id', '4567')
+        .send({ description: 'Fuga' })
+        .expect(201);
+
+      expect(res.body.data).toEqual({
+        id: 888,
+        number: 'CM.2026.0100',
+        created: false,
+      });
+      expect(
+        mocks.openmaint.createCorrectiveMaintIncident,
+      ).not.toHaveBeenCalled();
+    });
+
+    it('409 si el preventivo ya está completado', async () => {
+      mocks.preventiveOpenmaint.findById.mockResolvedValueOnce(
+        assetPreventive(PM_STATUS_IDS.COMPLETED),
+      );
+
+      await request(app.getHttpServer())
+        .post('/preventive-maintenance/54321/corrective')
+        .set('authorization', 'mock-session-id')
+        .set('x-employee-id', '4567')
+        .send({ description: 'Fuga' })
+        .expect(409);
+    });
+
+    it('400 sin descripción', async () => {
+      await request(app.getHttpServer())
+        .post('/preventive-maintenance/54321/corrective')
+        .set('authorization', 'mock-session-id')
+        .set('x-employee-id', '4567')
+        .send({ description: '   ' })
+        .expect(400);
+      expect(mocks.preventiveOpenmaint.findById).not.toHaveBeenCalled();
     });
   });
 
