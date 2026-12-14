@@ -137,18 +137,25 @@ export class PreventiveExecutionService implements OnApplicationBootstrap {
    */
   async onApplicationBootstrap() {
     const now = new Date();
-    await this.items.update(
-      { status: In(['pending', 'creating']) },
-      {
-        status: 'interrupted',
-        error: 'El servidor se reinició',
-        updatedAt: now,
-      },
-    );
-    await this.executions.update(
-      { status: 'running' },
-      { status: 'partial', finishedAt: now },
-    );
+    // Un fallo aquí (p. ej., migraciones sin aplicar) no debe impedir que arranque la API.
+    try {
+      await this.items.update(
+        { status: In(['pending', 'creating']) },
+        {
+          status: 'interrupted',
+          error: 'El servidor se reinició',
+          updatedAt: now,
+        },
+      );
+      await this.executions.update(
+        { status: 'running' },
+        { status: 'partial', finishedAt: now },
+      );
+    } catch (error) {
+      this.logger.error(
+        `No se pudieron cerrar las ejecuciones que quedaron a medias — ${describeError(error)}`,
+      );
+    }
   }
 
   /** Valida, guarda la ejecución y devuelve; los preventivos se crean después. */
