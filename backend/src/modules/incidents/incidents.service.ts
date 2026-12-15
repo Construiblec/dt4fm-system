@@ -497,6 +497,8 @@ export class IncidentsService {
           ...(dto.floorId ? { Floor: dto.floorId } : {}),
           ...(dto.unitId ? { Unit: dto.unitId } : {}),
           ...(dto.commonAreaId ? { CommonArea: dto.commonAreaId } : {}),
+          ...(dto.parentProcessId ? { ParentProc: dto.parentProcessId } : {}),
+          ...(dto.assetId ? { Asset: dto.assetId } : {}),
           // Sin categoría (portal del huésped) la elige el supervisor al asignar.
           ...(category
             ? {

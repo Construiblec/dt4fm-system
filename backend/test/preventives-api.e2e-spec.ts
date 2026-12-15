@@ -152,6 +152,8 @@ describe('PreventivesApiController (e2e)', () => {
           actualEndTime: null,
           warnings: [],
           asset: { id: 40, name: 'Bomba 1' },
+          unit: null,
+          commonArea: null,
           plan: { id: 60, name: 'Plan mensual' },
           dueDate: '2020-01-01T00:00:00Z',
           isOverdue: true,
@@ -175,6 +177,12 @@ describe('PreventivesApiController (e2e)', () => {
         DueExecEndDate: '2026-11-21T05:00:00Z',
       });
       store.preventive('Execution', { Site: 8002, CI: 42 });
+      store.preventive('Planning', {
+        Site: 8002,
+        Asset: 41,
+        PrevMaintConfig: 61,
+        DueExecEndDate: '2026-11-22T05:00:00Z',
+      });
 
       const ids = async (query: string) =>
         (await get(`${BASE}?buildingId=8002&${query}`).expect(200)).body.data
@@ -182,7 +190,7 @@ describe('PreventivesApiController (e2e)', () => {
           .sort();
 
       expect(await ids('status=Execution')).toHaveLength(1);
-      expect(await ids('assetId=41&planId=61')).toHaveLength(2);
+      expect(await ids('assetId=41&planId=61')).toHaveLength(3);
       expect(
         await ids('dueFrom=2026-11-20T05:00:00Z&dueTo=2026-11-21T05:00:00Z'),
       ).toEqual([inDue._id]);

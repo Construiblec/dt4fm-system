@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { PreventiveChecklistItem } from "@/modules/incidentes/types/PreventiveChecklist";
 import {
+  buildChecklistPayload,
   checklistRowKey,
   groupByEquipment,
   isGroupComplete,
+  NOT_APPLICABLE,
 } from "@/modules/incidentes/utils/checklistGroups";
 
 const item = (
@@ -19,6 +21,8 @@ const item = (
   isResolved: false,
   equipment,
   ci,
+  notApplicable: false,
+  notes: [],
 });
 
 describe("groupByEquipment", () => {
@@ -53,5 +57,38 @@ describe("isGroupComplete", () => {
 
     expect(isGroupComplete(ducha101, answers)).toBe(true);
     expect(isGroupComplete(ducha102, answers)).toBe(false);
+  });
+});
+
+describe("buildChecklistPayload", () => {
+  const [answered, notApplicable, unchecked, noted, untouched] = [
+    1, 2, 3, 4, 5,
+  ].map((order) => item(order, null));
+  const key = checklistRowKey;
+
+  const payload = buildChecklistPayload(
+    [answered, notApplicable, unchecked, noted, untouched],
+    {
+      [key(answered)]: "ok",
+      [key(notApplicable)]: NOT_APPLICABLE,
+      [key(unchecked)]: "",
+    },
+    { [key(unchecked)]: "" },
+    { [key(noted)]: "  Falta repuesto  ", [key(untouched)]: "   " },
+  );
+
+  it("envía «No aplica» sin valor y la observación recortada", () => {
+    expect(payload).toEqual([
+      { taskDefId: 10, ci: null, value: "ok", notApplicable: false },
+      { taskDefId: 20, ci: null, value: "", notApplicable: true },
+      { taskDefId: 30, ci: null, value: "", notApplicable: false },
+      {
+        taskDefId: 40,
+        ci: null,
+        value: "",
+        notApplicable: false,
+        note: "Falta repuesto",
+      },
+    ]);
   });
 });

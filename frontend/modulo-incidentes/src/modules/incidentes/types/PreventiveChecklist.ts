@@ -14,6 +14,12 @@ export type ChecklistOption = {
   label: string;
 };
 
+export type ChecklistNote = {
+  user: string | null;
+  date: string | null;
+  value: string;
+};
+
 export type PreventiveChecklistItem = {
   order: number;
   /** Clave estable con la que se envía la respuesta al backend */
@@ -28,10 +34,16 @@ export type PreventiveChecklistItem = {
   ci: number | null;
   /** Solo en los tipos con desplegable */
   options?: ChecklistOption[];
+  /** Resuelta como «No aplica», sin resultado */
+  notApplicable: boolean;
+  notes: ChecklistNote[];
 };
 
 export type ChecklistAnswer = {
   taskDefId: number;
   ci: number | null;
   value: string;
+  notApplicable?: boolean;
+  /** Observación nueva; el backend le pone autor y fecha */
+  note?: string;
 };

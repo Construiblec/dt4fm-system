@@ -71,6 +71,9 @@ type OpenmaintCreateIncidentBody = {
   CommonArea?: number;
   Category?: number;
   Subcategory?: number;
+  /** Preventivo del que nace el correctivo. */
+  ParentProc?: number;
+  Asset?: number;
   ProcessStatus: number;
 };
 

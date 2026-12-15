@@ -141,6 +141,8 @@ export const createPreventiveMaintenanceOpenmaintServiceMock = () => ({
   findChecklistCard: jest.fn().mockResolvedValue({ data: [] }),
   updateChecklistCard: jest.fn().mockResolvedValue({ data: {} }),
   findTaskDefinition: jest.fn().mockResolvedValue({ data: {} }),
+  findCorrectivesOf: jest.fn().mockResolvedValue([]),
+  findCorrective: jest.fn().mockResolvedValue(null),
   findLookupValues: jest.fn().mockResolvedValue({
     data: [{ _id: 266683, description: 'Falta de repuesto', active: true }],
   }),
@@ -174,6 +176,28 @@ export const createCorrectiveMaintOpenmaintServiceMock = () => ({
 export type CorrectiveMaintOpenmaintServiceMock = ReturnType<
   typeof createCorrectiveMaintOpenmaintServiceMock
 >;
+
+// ─── PreventivePlanningOpenmaintService ─────────────────────────────────────
+
+export const createPreventivePlanningOpenmaintServiceMock = () => ({
+  findGroups: jest.fn().mockResolvedValue([]),
+  findChecklists: jest.fn().mockResolvedValue([]),
+  findChecklist: jest.fn().mockResolvedValue(null),
+  findActivities: jest.fn().mockResolvedValue([]),
+  findPlans: jest.fn().mockResolvedValue([]),
+  findPlan: jest.fn().mockResolvedValue(null),
+  findGroupAssets: jest.fn().mockResolvedValue([]),
+  findSpaces: jest.fn().mockResolvedValue([]),
+  findTarget: jest.fn().mockResolvedValue(null),
+  findPlanPreventives: jest.fn().mockResolvedValue([]),
+  findBuildingAssets: jest.fn().mockResolvedValue([]),
+  findSystems: jest.fn().mockResolvedValue([]),
+  findSystemAssetIds: jest.fn().mockResolvedValue([]),
+  createCard: jest.fn().mockResolvedValue(1),
+  createPreventive: jest.fn().mockResolvedValue(1),
+  updateCard: jest.fn().mockResolvedValue(undefined),
+  deleteCard: jest.fn().mockResolvedValue(undefined),
+});
 
 // ─── EquipmentOpenmaintService ──────────────────────────────────────────────
 

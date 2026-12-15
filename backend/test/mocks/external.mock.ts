@@ -87,6 +87,7 @@ export const createPushDispatchServiceMock = () => ({
   notifyMaintenancePlanUpdated: jest.fn().mockResolvedValue(undefined),
   notifyPreventivePlanning: jest.fn().mockResolvedValue(undefined),
   notifyPreventiveAssigned: jest.fn().mockResolvedValue(undefined),
+  notifyPreventivesAssigned: jest.fn().mockResolvedValue(undefined),
   notifyPreventiveSuspended: jest.fn().mockResolvedValue(undefined),
   notifyPreventiveResumed: jest.fn().mockResolvedValue(undefined),
   notifyCleaningAssigned: jest.fn().mockResolvedValue(undefined),

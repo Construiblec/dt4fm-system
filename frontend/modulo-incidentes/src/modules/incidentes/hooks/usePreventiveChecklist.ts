@@ -4,14 +4,19 @@ import type {
   PreventiveChecklistItem,
 } from "@/modules/incidentes/types/PreventiveChecklist";
 import {
+  buildChecklistPayload,
   checklistRowKey,
   countAnswered,
+  NOT_APPLICABLE,
 } from "@/modules/incidentes/utils/checklistGroups";
 
 type Result = {
   /** Respuestas por `checklistRowKey` */
   answers: Record<string, string>;
   setAnswer: (rowKey: string, value: string) => void;
+  /** Observación nueva por `checklistRowKey` */
+  notes: Record<string, string>;
+  setNote: (rowKey: string, value: string) => void;
   completedCount: number;
   totalCount: number;
   isComplete: boolean;
@@ -36,11 +41,21 @@ export const usePreventiveChecklist = (
   items: PreventiveChecklistItem[],
 ): Result => {
   const [edits, setEdits] = useState<Record<string, string>>({});
+  const [notes, setNotes] = useState<Record<string, string>>({});
 
   const answers = useMemo(() => {
     const registered = items
-      .filter((item) => item.value !== null && item.value !== "")
-      .map((item) => [checklistRowKey(item), String(item.value)] as const);
+      .filter(
+        (item) =>
+          item.notApplicable || (item.value !== null && item.value !== ""),
+      )
+      .map(
+        (item) =>
+          [
+            checklistRowKey(item),
+            item.notApplicable ? NOT_APPLICABLE : String(item.value),
+          ] as const,
+      );
 
     return { ...Object.fromEntries(registered), ...edits };
   }, [items, edits]);
@@ -48,19 +63,18 @@ export const usePreventiveChecklist = (
   const setAnswer = (rowKey: string, value: string) =>
     setEdits((current) => ({ ...current, [rowKey]: value }));
 
+  const setNote = (rowKey: string, value: string) =>
+    setNotes((current) => ({ ...current, [rowKey]: value }));
+
   const completedCount = countAnswered(items, answers);
 
-  const payload = items
-    .filter((item) => Boolean(answers[checklistRowKey(item)]))
-    .map((item) => ({
-      taskDefId: item.taskDefId,
-      ci: item.ci,
-      value: answers[checklistRowKey(item)],
-    }));
+  const payload = buildChecklistPayload(items, answers, edits, notes);
 
   return {
     answers,
     setAnswer,
+    notes,
+    setNote,
     completedCount,
     totalCount: items.length,
     isComplete: items.length > 0 && completedCount === items.length,

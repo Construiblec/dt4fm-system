@@ -105,6 +105,8 @@ export const PreventiveMaintenanceDetailPage = () => {
   const {
     answers,
     setAnswer,
+    notes,
+    setNote,
     completedCount,
     totalCount,
     isComplete,
@@ -446,7 +448,10 @@ export const PreventiveMaintenanceDetailPage = () => {
                   items={checklistItems}
                   answers={answers}
                   onAnswerChange={setAnswer}
+                  notes={notes}
+                  onNoteChange={setNote}
                   disabled={isCompleting || !maintenance.canComplete}
+                  preventiveId={id}
                 />
               ) : null}
 

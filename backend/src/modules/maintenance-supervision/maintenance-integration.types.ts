@@ -114,6 +114,8 @@ export type CorrectiveReadItem = BaseItem & {
 export type PreventiveReadItem = BaseItem & {
   kind: 'preventive';
   asset: MaintenanceRef | null;
+  unit: MaintenanceRef | null;
+  commonArea: MaintenanceRef | null;
   plan: MaintenanceRef | null;
   dueDate: string | null;
   isOverdue: boolean;

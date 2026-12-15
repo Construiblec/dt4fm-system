@@ -28,12 +28,15 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import type { Response } from 'express';
+import { SessionRoleService } from '../../integrations/openmaint/session-role.service';
 import { CompletePreventiveMaintenanceDto } from './dto/complete-preventive-maintenance.dto';
 import { GetHistoryQueryDto } from './dto/get-history-query.dto';
 import { GetMyPreventiveMaintenancesQueryDto } from './dto/get-my-preventive-maintenances-query.dto';
+import { OpenCorrectiveDto } from './dto/open-corrective.dto';
 import { SaveChecklistDto } from './dto/save-checklist.dto';
 import { SuspendPreventiveMaintenanceDto } from './dto/suspend-preventive-maintenance.dto';
 import type { UploadedFile as UploadedFileType } from './preventive-maintenance.openmaint.service';
+import { PreventiveCorrectiveService } from './preventive-corrective.service';
 import { PreventiveMaintenanceService } from './preventive-maintenance.service';
 
 /** Solo documentos: la evidencia fotográfica va por el cierre, no por aquí. */
@@ -52,6 +55,8 @@ const MAX_DOCUMENT_SIZE_BYTES = 10 * 1024 * 1024;
 export class PreventiveMaintenanceController {
   constructor(
     private readonly preventiveMaintenanceService: PreventiveMaintenanceService,
+    private readonly correctives: PreventiveCorrectiveService,
+    private readonly sessionRole: SessionRoleService,
   ) {}
 
   @Get('my')
@@ -535,10 +540,12 @@ export class PreventiveMaintenanceController {
     @Headers('authorization') sessionId: string,
     @Body(new ValidationPipe({ transform: true })) dto: SaveChecklistDto,
   ) {
+    const session = this.requireSessionId(sessionId);
     return this.preventiveMaintenanceService.savePreventiveChecklist(
-      this.requireSessionId(sessionId),
+      session,
       id,
       dto.items,
+      await this.noteAuthor(session, dto.items),
     );
   }
 
@@ -641,8 +648,60 @@ export class PreventiveMaintenanceController {
     @Body(new ValidationPipe({ transform: true }))
     dto: SuspendPreventiveMaintenanceDto,
   ) {
+    const session = this.requireSessionId(sessionId);
     return this.preventiveMaintenanceService.suspendPreventiveMaintenance(
+      session,
+      id,
+      dto,
+      await this.noteAuthor(session, dto.items ?? []),
+    );
+  }
+
+  /** Las observaciones llevan autor: solo entonces se consulta la sesión. */
+  private async noteAuthor(
+    session: string,
+    items: { note?: string }[],
+  ): Promise<string> {
+    if (!items.some((item) => item.note)) return '';
+    return (await this.sessionRole.resolveIdentity(session)).username;
+  }
+
+  @Post(':id/corrective')
+  @ApiOperation({
+    summary: 'Abrir un correctivo desde el preventivo',
+    description:
+      'Crea una incidencia enlazada al preventivo (`ParentProc`) y a su activo ' +
+      'o espacio. Si ya hay una abierta con el mismo origen y activo, la ' +
+      'devuelve con `created: false` en lugar de crear otra.',
+  })
+  @ApiParam({
+    name: 'id',
+    description: 'ID del mantenimiento preventivo',
+    type: 'integer',
+  })
+  @ApiHeader({
+    name: 'authorization',
+    description: 'Token de sesión de OpenMAINT',
+    required: true,
+  })
+  @ApiHeader({
+    name: 'x-employee-id',
+    description: 'Empleado que reporta',
+    required: true,
+  })
+  @ApiResponse({ status: 201, description: 'Correctivo creado o ya existente' })
+  @ApiResponse({ status: 400, description: 'Datos inválidos' })
+  @ApiResponse({ status: 409, description: 'El preventivo está cerrado' })
+  async openCorrective(
+    @Param('id', ParseIntPipe) id: number,
+    @Headers('authorization') sessionId: string,
+    @Headers('x-employee-id') employeeIdHeader: string,
+    @Body(new ValidationPipe({ transform: true, whitelist: true }))
+    dto: OpenCorrectiveDto,
+  ) {
+    return this.correctives.open(
       this.requireSessionId(sessionId),
+      this.parseEmployeeId(employeeIdHeader),
       id,
       dto,
     );

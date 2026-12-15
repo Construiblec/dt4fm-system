@@ -1,4 +1,7 @@
-import type { PreventiveChecklistItem } from "@/modules/incidentes/types/PreventiveChecklist";
+import type {
+  ChecklistAnswer,
+  PreventiveChecklistItem,
+} from "@/modules/incidentes/types/PreventiveChecklist";
 
 /** Identifica la fila: la misma actividad se repite por cada equipo del grupo. */
 export const checklistRowKey = (
@@ -29,6 +32,39 @@ export const groupByEquipment = <T extends WithEquipment>(
 
   return [...groups.values()];
 };
+
+/** Respuesta de una actividad marcada «No aplica»: cuenta como resuelta. */
+export const NOT_APPLICABLE = "__no_aplica__";
+
+/**
+ * Respuestas a enviar. Las editadas van aunque queden vacías, para que
+ * desmarcar un «No aplica» llegue al backend.
+ */
+export const buildChecklistPayload = (
+  items: PreventiveChecklistItem[],
+  answers: Record<string, string>,
+  edits: Record<string, string>,
+  notes: Record<string, string>,
+): ChecklistAnswer[] =>
+  items.flatMap((item) => {
+    const key = checklistRowKey(item);
+    const answer = answers[key] ?? "";
+    const note = notes[key]?.trim();
+
+    if (!answer && !(key in edits) && !note) return [];
+
+    const notApplicable = answer === NOT_APPLICABLE;
+
+    return [
+      {
+        taskDefId: item.taskDefId,
+        ci: item.ci,
+        value: notApplicable ? "" : answer,
+        notApplicable,
+        ...(note ? { note } : {}),
+      },
+    ];
+  });
 
 export const countAnswered = (
   items: PreventiveChecklistItem[],

@@ -37,6 +37,7 @@ import {
   PreventiveMaintenanceOpenmaintService,
 } from '../preventive-maintenance/preventive-maintenance.openmaint.service';
 import {
+  ChecklistNote,
   PreventiveChecklistService,
   resolveChecklistValue,
 } from '../preventive-maintenance/preventive-checklist.service';
@@ -55,6 +56,10 @@ import {
   resolveCorrectiveStatus,
 } from './constants/corrective-maint.constants';
 import { EquipmentOpenmaintService } from '../corrective-maintenance/equipment.openmaint.service';
+import {
+  preventiveEquipment,
+  preventiveEquipmentName,
+} from '../preventive-maintenance/utils/preventive-target.util';
 import { PushDispatchService } from '../push-notifications/push-dispatch.service';
 import { isExternalEmployeeType } from './constants/supervision-roles.constants';
 import { assertKnownTeam } from './maintenance-rules';
@@ -136,6 +141,8 @@ export type SupervisedChecklistItem = {
   equipment: string | null;
   /** Equipo de la fila: un plan sobre un grupo repite cada actividad por equipo */
   ci: number | null;
+  notApplicable: boolean;
+  notes: ChecklistNote[];
 };
 
 export type Assignee = {
@@ -325,6 +332,8 @@ export class MaintenanceSupervisionService {
         isResolved: item.isResolved,
         equipment: item.equipment,
         ci: item.ci,
+        notApplicable: item.notApplicable,
+        notes: item.notes,
       }));
     } catch (error) {
       this.logger.warn(
@@ -780,11 +789,10 @@ export class MaintenanceSupervisionService {
       'OpenMAINT aceptó la petición pero no aplicó la asignación del preventivo',
     );
 
-    // El preventivo no tiene Unit en OpenMAINT: solo activo y edificio.
     void this.pushDispatch.notifyPreventiveAssigned({
       id,
       assigneeId: dto.assigneeId,
-      assetName: updated._CISubset_description ?? updated._CI_description,
+      assetName: preventiveEquipmentName(updated),
       buildingName: updated._Site_description,
     });
 
@@ -857,7 +865,7 @@ export class MaintenanceSupervisionService {
       id,
       assigneeId: card.Assignee,
       supervisorName: session?.userDescription ?? session?.username,
-      assetName: card._CISubset_description ?? card._CI_description,
+      assetName: preventiveEquipmentName(card),
       buildingName: card._Site_description,
     });
   }
@@ -1210,10 +1218,7 @@ export class MaintenanceSupervisionService {
         null,
       isClosed,
       site: card._Site_description ?? null,
-      asset:
-        card.CISubset != null
-          ? this.toRef(card.CISubset, card._CISubset_description)
-          : this.toRef(card.CI, card._CI_description),
+      asset: this.toEquipmentRef(card),
       plan: this.toRef(card.PrevMaintConfig, card._PrevMaintConfig_description),
       assignee: this.toRef(card.Assignee, card._Assignee_description),
       team: this.toRef(card.Team, card._Team_description),
@@ -1243,6 +1248,11 @@ export class MaintenanceSupervisionService {
 
   private toRef(id?: number | null, description?: string | null) {
     return id != null ? { id, name: description ?? String(id) } : null;
+  }
+
+  private toEquipmentRef(card: PreventiveMaintCard) {
+    const equipment = preventiveEquipment(card);
+    return equipment ? this.toRef(equipment.id, equipment.name) : null;
   }
 
   /** El `code` sale del ID del lookup; la etiqueta, de lo que traduzca OpenMAINT. */

@@ -3,7 +3,6 @@ import { useNavigate, useParams } from "react-router-dom";
 import { ArrowLeft, FileText, Paperclip } from "lucide-react";
 import { AppLayout } from "@/app/layout/AppLayout";
 import { AttachmentListSection } from "@/modules/incidentes/components/AttachmentListSection";
-import { ReadOnlyPreventiveChecklist } from "@/modules/incidentes/components/ReadOnlyPreventiveChecklist";
 import {
   getPreventiveStatusLabel,
   getPreventiveStatusPill,
@@ -202,8 +201,6 @@ export const PastPreventiveMaintenancePage = () => {
                   />
                 </div>
               </section>
-
-              <ReadOnlyPreventiveChecklist items={maintenance.checklist} />
 
               {maintenance.notes !== null ? (
                 <section className="rounded-3xl bg-white p-5 shadow-sm">

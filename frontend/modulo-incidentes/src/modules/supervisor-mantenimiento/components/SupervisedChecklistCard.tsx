@@ -6,14 +6,19 @@ import {
   ClipboardList,
 } from "lucide-react";
 import type { SupervisedChecklistItem } from "@/modules/supervisor-mantenimiento/types/SupervisedMaintenance";
+import { ChecklistNotes } from "@/modules/incidentes/components/ChecklistNotes";
 import { groupByEquipment } from "@/modules/incidentes/utils/checklistGroups";
 import type { EquipmentGroup } from "@/modules/incidentes/utils/checklistGroups";
 import { stripLeadingCode } from "@/modules/incidentes/utils/equipmentLabel";
 
 type Props = { items: SupervisedChecklistItem[] };
 
-/** Resuelta sin valor es una marcada N.D. al suspender. */
+/** Resuelta sin valor y sin «No aplica» es una marcada N.D. al suspender. */
 const describeOutcome = (item: SupervisedChecklistItem) => {
+  if (item.notApplicable) {
+    return { text: "No aplica", className: "text-slate-600" };
+  }
+
   if (item.value !== null && item.value !== "") {
     return { text: String(item.value), className: "text-slate-900" };
   }
@@ -36,6 +41,7 @@ const Answers = ({ items }: Props) => (
           <p className={`mt-1 text-sm font-semibold ${outcome.className}`}>
             {outcome.text}
           </p>
+          <ChecklistNotes notes={item.notes} />
         </div>
       );
     })}

@@ -78,6 +78,8 @@ export const PM_ACTIONS = {
   CANCEL: 278765,
   /** `PM02-Advance`: Aceptación → Ejecución */
   START_EXECUTION: 266618,
+  /** `PM02-Reject`: Aceptación → Cancelado */
+  CANCEL_FROM_ACCEPTANCE: 266620,
   /** `PM03-Advance`: Ejecución → Completado */
   CONCLUDE: 266622,
   /** `PM03-Back`: Ejecución → Suspensión */
@@ -110,3 +112,20 @@ export const PM_SUSPENSION_REASON_LOOKUP = 'MaintProcess - SuspensionReason';
  */
 export const PREV_MAINT_CONFIG_CLASS = 'PrevMaintConfig';
 export const MAINTENANCE_MANUAL_CLASS = 'MaintenanceManual';
+
+/** Cabecera del checklist; sus actividades están en `PrevMaintTask`. */
+export const PREV_MAINT_DEF_CLASS = 'PrevMaintDef';
+
+/** Lookup `FrequencyUM` del plan: unidad de `Frequency`. */
+export const FREQUENCY_UNIT_IDS = {
+  DAYS: 261293,
+  WEEKS: 261294,
+  MONTHS: 261295,
+  YEARS: 261296,
+} as const;
+
+export type FrequencyUnitId =
+  (typeof FREQUENCY_UNIT_IDS)[keyof typeof FREQUENCY_UNIT_IDS];
+
+/** `ModifyAction` del plan: openMAINT no regenera las órdenes al editarlo. */
+export const MODIFY_ACTION_KEEP_MANUAL = 325355;

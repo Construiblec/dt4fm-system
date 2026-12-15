@@ -1,3 +1,4 @@
+import type { ChecklistNote } from "@/modules/incidentes/types/PreventiveChecklist";
 import type { ReporterKind } from "@/shared/components/CorrectiveCard";
 import type { LogEntry } from "@/shared/components/NotesLogCard";
 
@@ -70,6 +71,8 @@ export type SupervisedChecklistItem = {
   equipment: string | null;
   /** Equipo de la fila: un plan sobre un grupo repite cada actividad por equipo */
   ci: number | null;
+  notApplicable: boolean;
+  notes: ChecklistNote[];
 };
 
 export type Assignee = {

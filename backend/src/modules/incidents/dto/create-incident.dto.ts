@@ -100,9 +100,15 @@ export class CreateIncidentDto {
   notes: string;
 }
 
-/** Lo que recibe el servicio: el portal del huésped no elige categoría. */
+/**
+ * Lo que recibe el servicio: el portal del huésped no elige categoría, y el
+ * correctivo que nace de un preventivo lleva su origen y su activo.
+ */
 export type NewIncident = Omit<
   CreateIncidentDto,
   'categoryId' | 'subcategoryId'
 > &
-  Partial<Pick<CreateIncidentDto, 'categoryId' | 'subcategoryId'>>;
+  Partial<Pick<CreateIncidentDto, 'categoryId' | 'subcategoryId'>> & {
+    parentProcessId?: number;
+    assetId?: number;
+  };
