@@ -817,6 +817,7 @@ describe('PreventiveMaintenanceService', () => {
         SESSION_ID,
         4370994,
         items,
+        '',
       );
       expect(checklist.saveChecklist.mock.invocationCallOrder[0]).toBeLessThan(
         checklist.markPendingAsNotDone.mock.invocationCallOrder[0],

@@ -1,11 +1,13 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   ArrayNotEmpty,
   IsArray,
+  IsBoolean,
   IsInt,
   IsOptional,
   IsString,
+  MaxLength,
   Min,
   ValidateNested,
 } from 'class-validator';
@@ -40,6 +42,24 @@ export class ChecklistAnswerDto {
   })
   @IsString()
   value: string;
+
+  @ApiPropertyOptional({
+    description: '«No aplica»: la actividad queda resuelta sin resultado',
+  })
+  @IsOptional()
+  @IsBoolean()
+  notApplicable?: boolean;
+
+  @ApiPropertyOptional({
+    description: 'Observación que se añade a la actividad, con autor y fecha',
+  })
+  @IsOptional()
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.trim() : value,
+  )
+  @IsString()
+  @MaxLength(500)
+  note?: string;
 }
 
 export class SaveChecklistDto {

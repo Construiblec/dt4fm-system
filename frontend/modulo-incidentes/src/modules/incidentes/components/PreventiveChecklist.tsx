@@ -5,7 +5,9 @@ import {
   ChevronDown,
   ChevronRight,
   ClipboardList,
+  MessageSquarePlus,
 } from "lucide-react";
+import { ChecklistNotes } from "@/modules/incidentes/components/ChecklistNotes";
 import { OpenCorrectiveFromActivity } from "@/modules/incidentes/components/OpenCorrectiveFromActivity";
 import { PreventiveChecklistItemField } from "@/modules/incidentes/components/PreventiveChecklistItemField";
 import type { PreventiveChecklistItem } from "@/modules/incidentes/types/PreventiveChecklist";
@@ -14,6 +16,7 @@ import {
   countAnswered,
   groupByEquipment,
   isGroupComplete,
+  NOT_APPLICABLE,
 } from "@/modules/incidentes/utils/checklistGroups";
 import type { EquipmentGroup } from "@/modules/incidentes/utils/checklistGroups";
 import { stripLeadingCode } from "@/modules/incidentes/utils/equipmentLabel";
@@ -23,6 +26,9 @@ type Props = {
   /** Por `checklistRowKey` */
   answers: Record<string, string>;
   onAnswerChange: (rowKey: string, value: string) => void;
+  /** Observación nueva por `checklistRowKey` */
+  notes: Record<string, string>;
+  onNoteChange: (rowKey: string, value: string) => void;
   /** Bloquea la edición mientras se está guardando o si ya está cerrado */
   disabled?: boolean;
   /** Con él, cada actividad ofrece «Abrir correctivo». */
@@ -32,19 +38,26 @@ type Props = {
 type ActivityProps = {
   item: PreventiveChecklistItem;
   value: string;
+  note: string;
   disabled: boolean;
   onChange: (value: string) => void;
+  onNoteChange: (value: string) => void;
   preventiveId?: string;
 };
 
 const ChecklistActivity = ({
   item,
   value,
+  note,
   disabled,
   onChange,
+  onNoteChange,
   preventiveId,
 }: ActivityProps) => {
   const isResolved = Boolean(value);
+  const isNotApplicable = value === NOT_APPLICABLE;
+  const [isWritingNote, setIsWritingNote] = useState(false);
+  const noteId = `checklist-note-${checklistRowKey(item)}`;
 
   return (
     <div
@@ -74,13 +87,62 @@ const ChecklistActivity = ({
 
       <div className="mt-3">
         <fieldset disabled={disabled} className="contents">
-          <PreventiveChecklistItemField
-            item={item}
-            value={value}
-            onChange={onChange}
-          />
+          {isNotApplicable ? null : (
+            <PreventiveChecklistItemField
+              item={item}
+              value={value}
+              onChange={onChange}
+            />
+          )}
+
+          <div className="mt-2 flex flex-wrap items-center gap-x-5">
+            <label className="inline-flex min-h-11 items-center gap-2 text-sm text-slate-700">
+              <input
+                type="checkbox"
+                checked={isNotApplicable}
+                onChange={(event) =>
+                  onChange(event.target.checked ? NOT_APPLICABLE : "")
+                }
+                className="h-4 w-4 accent-brand"
+              />
+              No aplica
+            </label>
+
+            {isWritingNote || note || disabled ? null : (
+              <button
+                type="button"
+                onClick={() => setIsWritingNote(true)}
+                className="inline-flex min-h-11 items-center gap-2 text-sm font-semibold text-brand"
+              >
+                <MessageSquarePlus className="h-4 w-4" aria-hidden />
+                Agregar observación
+              </button>
+            )}
+          </div>
+
+          {isWritingNote || note ? (
+            <div className="mt-1">
+              <label
+                htmlFor={noteId}
+                className="block text-sm font-medium text-slate-700"
+              >
+                Observación
+              </label>
+              <textarea
+                id={noteId}
+                value={note}
+                onChange={(event) => onNoteChange(event.target.value)}
+                maxLength={500}
+                rows={2}
+                autoFocus={isWritingNote && !note}
+                className="mt-1 w-full resize-none rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 outline-none transition focus:border-brand focus:ring-4 focus:ring-brand/20"
+              />
+            </div>
+          ) : null}
         </fieldset>
       </div>
+
+      <ChecklistNotes notes={item.notes} />
 
       {preventiveId && !disabled ? (
         <OpenCorrectiveFromActivity preventiveId={preventiveId} item={item} />
@@ -160,6 +222,8 @@ export const PreventiveChecklist = ({
   items,
   answers,
   onAnswerChange,
+  notes,
+  onNoteChange,
   disabled = false,
   preventiveId,
 }: Props) => {
@@ -190,8 +254,10 @@ export const PreventiveChecklist = ({
         key={rowKey}
         item={item}
         value={answers[rowKey] ?? ""}
+        note={notes[rowKey] ?? ""}
         disabled={disabled}
         onChange={(next) => onAnswerChange(rowKey, next)}
+        onNoteChange={(next) => onNoteChange(rowKey, next)}
         preventiveId={preventiveId}
       />
     );

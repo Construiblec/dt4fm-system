@@ -37,6 +37,7 @@ import {
   PreventiveMaintenanceOpenmaintService,
 } from '../preventive-maintenance/preventive-maintenance.openmaint.service';
 import {
+  ChecklistNote,
   PreventiveChecklistService,
   resolveChecklistValue,
 } from '../preventive-maintenance/preventive-checklist.service';
@@ -140,6 +141,8 @@ export type SupervisedChecklistItem = {
   equipment: string | null;
   /** Equipo de la fila: un plan sobre un grupo repite cada actividad por equipo */
   ci: number | null;
+  notApplicable: boolean;
+  notes: ChecklistNote[];
 };
 
 export type Assignee = {
@@ -329,6 +332,8 @@ export class MaintenanceSupervisionService {
         isResolved: item.isResolved,
         equipment: item.equipment,
         ci: item.ci,
+        notApplicable: item.notApplicable,
+        notes: item.notes,
       }));
     } catch (error) {
       this.logger.warn(

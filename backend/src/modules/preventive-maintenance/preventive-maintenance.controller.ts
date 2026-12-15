@@ -28,6 +28,7 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import type { Response } from 'express';
+import { SessionRoleService } from '../../integrations/openmaint/session-role.service';
 import { CompletePreventiveMaintenanceDto } from './dto/complete-preventive-maintenance.dto';
 import { GetHistoryQueryDto } from './dto/get-history-query.dto';
 import { GetMyPreventiveMaintenancesQueryDto } from './dto/get-my-preventive-maintenances-query.dto';
@@ -55,6 +56,7 @@ export class PreventiveMaintenanceController {
   constructor(
     private readonly preventiveMaintenanceService: PreventiveMaintenanceService,
     private readonly correctives: PreventiveCorrectiveService,
+    private readonly sessionRole: SessionRoleService,
   ) {}
 
   @Get('my')
@@ -538,10 +540,12 @@ export class PreventiveMaintenanceController {
     @Headers('authorization') sessionId: string,
     @Body(new ValidationPipe({ transform: true })) dto: SaveChecklistDto,
   ) {
+    const session = this.requireSessionId(sessionId);
     return this.preventiveMaintenanceService.savePreventiveChecklist(
-      this.requireSessionId(sessionId),
+      session,
       id,
       dto.items,
+      await this.noteAuthor(session, dto.items),
     );
   }
 
@@ -644,11 +648,22 @@ export class PreventiveMaintenanceController {
     @Body(new ValidationPipe({ transform: true }))
     dto: SuspendPreventiveMaintenanceDto,
   ) {
+    const session = this.requireSessionId(sessionId);
     return this.preventiveMaintenanceService.suspendPreventiveMaintenance(
-      this.requireSessionId(sessionId),
+      session,
       id,
       dto,
+      await this.noteAuthor(session, dto.items ?? []),
     );
+  }
+
+  /** Las observaciones llevan autor: solo entonces se consulta la sesión. */
+  private async noteAuthor(
+    session: string,
+    items: { note?: string }[],
+  ): Promise<string> {
+    if (!items.some((item) => item.note)) return '';
+    return (await this.sessionRole.resolveIdentity(session)).username;
   }
 
   @Post(':id/corrective')

@@ -239,6 +239,33 @@ describe('PreventiveChecklistService', () => {
       expect(items.map((item) => item.isResolved)).toEqual([true, true, false]);
     });
 
+    it('distingue «No aplica» del N.D. y expone las observaciones', async () => {
+      openmaint.findChecklistCard.mockResolvedValue({
+        data: [
+          card([
+            rawItem(1, T.TEXT, 10, {
+              ND: true,
+              NotApplicable: true,
+              ExecNotes: [{ user: 'ana', date: '2026-12-01', value: 'Ruido' }],
+            }),
+            rawItem(2, T.TEXT, 20, { ND: true }),
+          ]),
+        ],
+      });
+
+      const [notApplicable, notDone] = await service.getChecklist(
+        SESSION_ID,
+        PROCESS_ID,
+      );
+
+      expect(notApplicable).toMatchObject({
+        notApplicable: true,
+        isResolved: true,
+        notes: [{ user: 'ana', date: '2026-12-01', value: 'Ruido' }],
+      });
+      expect(notDone).toMatchObject({ notApplicable: false, notes: [] });
+    });
+
     it('devuelve lista vacía si el mantenimiento no tiene checklist', async () => {
       openmaint.findChecklistCard.mockResolvedValue({ data: [] });
 
@@ -313,6 +340,46 @@ describe('PreventiveChecklistService', () => {
         .calls[0] as unknown as [string, number, Record<string, unknown>[]];
 
       expect(items[1]).toMatchObject({ Outcome: null, Modified: false });
+    });
+
+    it('marca «No aplica» sin resultado, aunque la actividad sea numérica', async () => {
+      openmaint.findChecklistCard.mockResolvedValue({
+        data: [card([rawItem(1, T.NUMBER, 10, { Outcome: 5 })])],
+      });
+
+      await service.saveChecklist(SESSION_ID, PROCESS_ID, [
+        { taskDefId: 10, value: '', notApplicable: true },
+      ]);
+
+      expect(savedItems()[0]).toMatchObject({
+        Outcome: null,
+        ND: true,
+        NotApplicable: true,
+      });
+    });
+
+    it('añade la observación con autor, conservando las anteriores', async () => {
+      const previous = { user: 'ana', date: '2026-12-01', value: 'Ruido' };
+      openmaint.findChecklistCard.mockResolvedValue({
+        data: [card([rawItem(1, T.TEXT, 10, { ExecNotes: [previous] })])],
+      });
+
+      await service.saveChecklist(
+        SESSION_ID,
+        PROCESS_ID,
+        [{ taskDefId: 10, value: '', note: 'Falta repuesto' }],
+        'wilson.haro',
+      );
+
+      const [saved] = savedItems();
+      expect(saved.Outcome).toBeNull();
+      expect(saved.ExecNotes).toEqual([
+        previous,
+        expect.objectContaining({
+          user: 'wilson.haro',
+          value: 'Falta repuesto',
+        }),
+      ]);
     });
 
     describe('en un plan sobre un grupo de equipos', () => {
@@ -451,6 +518,19 @@ describe('PreventiveChecklistService', () => {
       });
       // Vuelve a estar por completar
       expect(savedItems()[1]).toMatchObject({ Outcome: null, ND: false });
+    });
+
+    it('respeta las actividades marcadas «No aplica»', async () => {
+      openmaint.findChecklistCard.mockResolvedValue({
+        data: [
+          card([rawItem(1, T.TEXT, 10, { ND: true, NotApplicable: true })]),
+        ],
+      });
+
+      const changed = await service.clearNotDone(SESSION_ID, PROCESS_ID);
+
+      expect(changed).toBe(0);
+      expect(openmaint.updateChecklistCard).not.toHaveBeenCalled();
     });
 
     it('no escribe si ninguna actividad está marcada como N.D.', async () => {

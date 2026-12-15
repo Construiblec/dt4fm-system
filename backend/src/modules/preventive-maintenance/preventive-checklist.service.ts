@@ -22,6 +22,13 @@ import { LookupOption, toLookupOption } from './utils/lookup-option.util';
 
 export type ChecklistOption = LookupOption;
 
+/** Observación de una actividad; openMAINT la guarda en `ExecNotes` de la fila. */
+export type ChecklistNote = {
+  user: string | null;
+  date: string | null;
+  value: string;
+};
+
 /** Contrato público de una actividad del checklist. */
 export type PreventiveChecklistItem = {
   order: number;
@@ -37,6 +44,9 @@ export type PreventiveChecklistItem = {
   ci: number | null;
   /** Solo en los tipos con desplegable (`lookup`, `posneg`, `flag`) */
   options?: ChecklistOption[];
+  /** «No aplica» marcado por el técnico; el N.D. de una suspensión no cuenta */
+  notApplicable: boolean;
+  notes: ChecklistNote[];
 };
 
 export type ChecklistAnswer = {
@@ -44,9 +54,17 @@ export type ChecklistAnswer = {
   /** Sin equipo, la respuesta vale para la actividad en todos sus equipos */
   ci?: number | null;
   value: string;
+  notApplicable?: boolean;
+  note?: string;
 };
 
 const rowKey = (taskDefId: number, ci: number) => `${taskDefId}:${ci}`;
+
+type RawNote = { user?: unknown; date?: unknown; value?: unknown };
+
+/** `ExecNotes` de la fila: openMAINT la deja sin definir si no hay notas. */
+const rawNotes = (item: ChecklistRawItem): RawNote[] =>
+  Array.isArray(item.ExecNotes) ? (item.ExecNotes as RawNote[]) : [];
 
 /**
  * Resultado legible: en los desplegables el valor es un id y se entrega su
@@ -114,6 +132,8 @@ export class PreventiveChecklistService {
     sessionId: string,
     processId: number,
     answers: ChecklistAnswer[],
+    /** Autor de las observaciones nuevas */
+    author = '',
   ): Promise<PreventiveChecklistItem[]> {
     const card = await this.requireCard(sessionId, processId);
     const rawItems = this.parseItems(card);
@@ -123,14 +143,14 @@ export class PreventiveChecklistService {
         .filter((answer) => answer.ci != null)
         .map((answer) => [
           rowKey(answer.taskDefId, answer.ci as number),
-          answer.value,
+          answer,
         ]),
     );
     // Versiones anteriores de la PWA no mandan `ci`
     const answerByTaskDef = new Map(
       answers
         .filter((answer) => answer.ci == null)
-        .map((answer) => [answer.taskDefId, answer.value]),
+        .map((answer) => [answer.taskDefId, answer]),
     );
 
     const merged = rawItems.map((item) => {
@@ -145,7 +165,25 @@ export class PreventiveChecklistService {
 
       return {
         ...item,
-        Outcome: this.toOutcome(item.Type, answer),
+        Outcome: answer.notApplicable
+          ? null
+          : this.toOutcome(item.Type, answer.value),
+        // `NotApplicable` es propio: separa el «No aplica» del N.D. que pone la suspensión
+        ...(answer.notApplicable === undefined
+          ? {}
+          : { ND: answer.notApplicable, NotApplicable: answer.notApplicable }),
+        ...(answer.note
+          ? {
+              ExecNotes: [
+                ...rawNotes(item),
+                {
+                  user: author || null,
+                  date: new Date().toISOString(),
+                  value: answer.note,
+                },
+              ],
+            }
+          : {}),
         Modified: true,
       };
     });
@@ -185,7 +223,9 @@ export class PreventiveChecklistService {
    */
   async clearNotDone(sessionId: string, processId: number): Promise<number> {
     return this.updateItems(sessionId, processId, (item) =>
-      item.ND === true ? { ...item, ND: false, Modified: true } : null,
+      item.ND === true && item.NotApplicable !== true
+        ? { ...item, ND: false, Modified: true }
+        : null,
     );
   }
 
@@ -344,6 +384,12 @@ export class PreventiveChecklistService {
           isResolved: this.isResolved(item),
           equipment: item._CI_description ?? null,
           ci: item.CI ?? null,
+          notApplicable: item.ND === true && item.NotApplicable === true,
+          notes: rawNotes(item).map((note) => ({
+            user: typeof note.user === 'string' ? note.user : null,
+            date: typeof note.date === 'string' ? note.date : null,
+            value: typeof note.value === 'string' ? note.value : '',
+          })),
           ...(KINDS_WITH_OPTIONS.includes(kind)
             ? { options: optionsByTaskDef.get(item.TaskDef) ?? [] }
             : {}),
@@ -473,7 +519,10 @@ export class PreventiveChecklistService {
   }
 
   /** Los campos numéricos viajan como número; el resto, como string. */
-  private toOutcome(type: number, value: string): string | number {
+  private toOutcome(type: number, value: string): string | number | null {
+    // Sin valor (solo una observación): la actividad sigue por completar
+    if (value === '') return null;
+
     const kind = CHECKLIST_FIELD_KINDS[type];
 
     if (kind === 'number') {

@@ -237,6 +237,7 @@ export class PreventiveMaintenanceService {
     sessionId: string,
     id: number,
     answers: ChecklistAnswer[],
+    author = '',
   ) {
     // Valida que el mantenimiento exista y sea accesible antes de escribir
     await this.fetchCard(sessionId, id);
@@ -245,6 +246,7 @@ export class PreventiveMaintenanceService {
       sessionId,
       id,
       answers,
+      author,
     );
 
     return { success: true, data: { checklist } };
@@ -321,6 +323,8 @@ export class PreventiveMaintenanceService {
     sessionId: string,
     id: number,
     dto: SuspendPreventiveMaintenanceDto,
+    /** Autor de las observaciones nuevas del checklist */
+    author = '',
   ) {
     const card = await this.fetchCardWithTasklist(sessionId, id);
 
@@ -339,7 +343,7 @@ export class PreventiveMaintenanceService {
     // El checklist no se autoguarda: lo que el técnico llevaba escrito solo
     // existe en su navegador y viaja en esta misma petición.
     if (dto.items?.length) {
-      await this.checklist.saveChecklist(sessionId, id, dto.items);
+      await this.checklist.saveChecklist(sessionId, id, dto.items, author);
     }
 
     // Antes del avance: PM03 no deja salir mientras queden actividades sin
