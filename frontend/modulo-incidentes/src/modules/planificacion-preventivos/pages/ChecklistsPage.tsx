@@ -162,7 +162,7 @@ const ChecklistEditor = ({
                 onChange={(e) =>
                   update(r.key, { kind: e.target.value as ActivityKind })
                 }
-                className={cx(inputClass(tried && !r.kind && !r.fixed), "w-60")}
+                className={inputClass(tried && !r.kind && !r.fixed, "w-60")}
               >
                 {r.fixed ? (
                   <option value="">{r.fixed} (se conserva)</option>
