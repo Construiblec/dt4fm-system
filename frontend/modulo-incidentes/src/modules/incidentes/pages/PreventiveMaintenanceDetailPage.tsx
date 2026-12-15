@@ -447,6 +447,7 @@ export const PreventiveMaintenanceDetailPage = () => {
                   answers={answers}
                   onAnswerChange={setAnswer}
                   disabled={isCompleting || !maintenance.canComplete}
+                  preventiveId={id}
                 />
               ) : null}
 

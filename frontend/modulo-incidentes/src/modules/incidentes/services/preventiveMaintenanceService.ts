@@ -197,6 +197,31 @@ export const deletePreventiveMaintenanceDocument = async (
   }
 };
 
+export type OpenedCorrective = {
+  id: number;
+  number: string | null;
+  /** `false`: ya había uno abierto para esta actividad y este equipo. */
+  created: boolean;
+};
+
+/** Abre un correctivo enlazado al preventivo y al equipo de la actividad. */
+export const openCorrectiveFromPreventive = async (
+  id: string,
+  body: { description: string; taskDefId: number; equipmentId?: number },
+): Promise<OpenedCorrective> => {
+  try {
+    const { data } = await preventiveMaintenanceApi.post<{
+      data: OpenedCorrective;
+    }>(`/preventive-maintenance/${id}/corrective`, body, {
+      headers: getAuthHeaders(),
+    });
+
+    return data.data;
+  } catch (error) {
+    return handleUnauthorized(error);
+  }
+};
+
 /** Guarda las respuestas del checklist y devuelve su estado actualizado. */
 export const savePreventiveChecklist = async (
   id: string,

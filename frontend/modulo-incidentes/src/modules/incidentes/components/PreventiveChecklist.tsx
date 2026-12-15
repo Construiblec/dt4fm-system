@@ -6,6 +6,7 @@ import {
   ChevronRight,
   ClipboardList,
 } from "lucide-react";
+import { OpenCorrectiveFromActivity } from "@/modules/incidentes/components/OpenCorrectiveFromActivity";
 import { PreventiveChecklistItemField } from "@/modules/incidentes/components/PreventiveChecklistItemField";
 import type { PreventiveChecklistItem } from "@/modules/incidentes/types/PreventiveChecklist";
 import {
@@ -24,6 +25,8 @@ type Props = {
   onAnswerChange: (rowKey: string, value: string) => void;
   /** Bloquea la edición mientras se está guardando o si ya está cerrado */
   disabled?: boolean;
+  /** Con él, cada actividad ofrece «Abrir correctivo». */
+  preventiveId?: string;
 };
 
 type ActivityProps = {
@@ -31,6 +34,7 @@ type ActivityProps = {
   value: string;
   disabled: boolean;
   onChange: (value: string) => void;
+  preventiveId?: string;
 };
 
 const ChecklistActivity = ({
@@ -38,6 +42,7 @@ const ChecklistActivity = ({
   value,
   disabled,
   onChange,
+  preventiveId,
 }: ActivityProps) => {
   const isResolved = Boolean(value);
 
@@ -76,6 +81,10 @@ const ChecklistActivity = ({
           />
         </fieldset>
       </div>
+
+      {preventiveId && !disabled ? (
+        <OpenCorrectiveFromActivity preventiveId={preventiveId} item={item} />
+      ) : null}
     </div>
   );
 };
@@ -152,6 +161,7 @@ export const PreventiveChecklist = ({
   answers,
   onAnswerChange,
   disabled = false,
+  preventiveId,
 }: Props) => {
   const groups = groupByEquipment(items);
   const isGrouped = groups.length > 1;
@@ -182,6 +192,7 @@ export const PreventiveChecklist = ({
         value={answers[rowKey] ?? ""}
         disabled={disabled}
         onChange={(next) => onAnswerChange(rowKey, next)}
+        preventiveId={preventiveId}
       />
     );
   };
