@@ -103,29 +103,21 @@ describe('CleaningTasksOpenmaintService — checklist con el archivo perdido', (
 });
 
 describe('CleaningTasksOpenmaintService — empleados asignables', () => {
-  it('con equipo, filtra Employee por Team', async () => {
-    const get = jest.fn().mockResolvedValue({ data: [] });
-    const service = buildService(get);
-
-    await service.listEmployees(2397132);
-
-    const [[path]] = get.mock.calls as [[string, string]];
-    expect(path).toContain('/classes/Employee/cards?limit=500&filter=');
-    expect(JSON.parse(decodeURIComponent(path.split('filter=')[1]))).toEqual({
-      attribute: {
-        simple: { attribute: 'Team', operator: 'equal', value: ['2397132'] },
-      },
+  it('pagina hasta una página incompleta', async () => {
+    const page = (size: number) => ({
+      data: Array.from({ length: size }, (_, _id) => ({ _id })),
     });
-  });
-
-  it('sin equipo, los pide todos', async () => {
-    const get = jest.fn().mockResolvedValue({ data: [] });
+    const get = jest
+      .fn()
+      .mockResolvedValueOnce(page(500))
+      .mockResolvedValueOnce(page(2));
     const service = buildService(get);
 
-    await service.listEmployees();
+    const { data } = await service.listEmployees();
 
-    expect(get).toHaveBeenCalledWith(
-      '/classes/Employee/cards?limit=500',
+    expect(data).toHaveLength(502);
+    expect(get).toHaveBeenLastCalledWith(
+      '/classes/Employee/cards?limit=500&offset=500',
       'session',
     );
   });

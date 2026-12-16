@@ -36,7 +36,7 @@ export const CreatePreventivesDrawer = ({
   onCreated: (executionId: number) => void;
 }) => {
   const queryClient = useQueryClient();
-  const members = useTeamMembers(plan.team?.id);
+  const members = useTeamMembers();
   const start = defaultStart(period.start, todayYmd());
   const [assigneeId, setAssigneeId] = useState<number | null>(null);
   const [fecha, setFecha] = useState(start.fecha);
@@ -125,7 +125,7 @@ export const CreatePreventivesDrawer = ({
           label="Responsable"
           htmlFor="run-assignee"
           required
-          hint={plan.team ? `Personas del equipo ${plan.team.name}` : undefined}
+          hint="Personas del equipo de mantenimiento"
         >
           <select
             id="run-assignee"

@@ -257,6 +257,26 @@ describe('TestDataVisibilityService', () => {
     expect(openmaint.getSession).toHaveBeenCalledTimes(1);
   });
 
+  it('por área: cuenta el código del equipo; lo de prueba sale en todas solo a quien lo ve', async () => {
+    const people = [
+      { id: 1, teamId: 1, teamCode: 'Limp' },
+      { id: 2, teamId: 2, teamCode: 'Mant' },
+      { id: 3, teamId: 3, teamCode: 'Multi' },
+      { id: 4, teamId: null, teamCode: null },
+      { id: 500, teamId: 3, teamCode: 'Multi' },
+      { id: 5, teamId: 7, teamCode: 'Aux' },
+    ];
+    const ids = async (area: 'cleaning' | 'maintenance', test: boolean) =>
+      (await service.filterByArea(people, area, test, (p) => p)).map(
+        (p) => p.id,
+      );
+
+    expect(await ids('cleaning', false)).toEqual([1, 3]);
+    expect(await ids('maintenance', false)).toEqual([2, 3]);
+    expect(await ids('cleaning', true)).toEqual([1, 3, 500, 5]);
+    expect(await ids('maintenance', true)).toEqual([2, 3, 500, 5]);
+  });
+
   it('filtra tarjetas por edificio, empleado y equipo', async () => {
     const cards: {
       id: number;

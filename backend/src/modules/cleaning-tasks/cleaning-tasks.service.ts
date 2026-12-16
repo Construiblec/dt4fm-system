@@ -2075,19 +2075,14 @@ export class CleaningTasksService {
     };
   }
 
-  /**
-   * Empleados de limpieza que se pueden asignar (internos y externos), solo
-   * los del equipo de `OPENMAINT_CLEANING_TEAM_ID` (Auxiliar operativo).
-   * Sin la variable se listan todos, como antes, y queda un aviso en el log.
-   */
+  /** Empleados (internos y externos) de los equipos del área de limpieza. */
   async listCleaningEmployees(sessionToken?: string) {
-    const response = await this.openmaintService.listEmployees(
-      this.cleaningTeamId(),
-    );
-    const visible = await this.testData.filterCards(
+    const response = await this.openmaintService.listEmployees();
+    const visible = await this.testData.filterByArea(
       response.data ?? [],
+      'cleaning',
       await this.testData.canSeeTestData(sessionToken),
-      (e) => ({ employeeId: e._id, teamId: e.Team }),
+      (e) => ({ id: e._id, teamId: e.Team, teamCode: e._Team_code }),
     );
     const data = visible.map((e) => ({
       id: e._id,
@@ -2098,22 +2093,6 @@ export class CleaningTasksService {
           : null,
     }));
     return { success: true, data, meta: { total: data.length } };
-  }
-
-  /** `_id` del equipo de operarios de limpieza; cambia entre staging y producción. */
-  private cleaningTeamId(): number | undefined {
-    const value = Number(
-      this.configService.get<string>('OPENMAINT_CLEANING_TEAM_ID'),
-    );
-
-    if (!Number.isInteger(value) || value <= 0) {
-      this.logger.warn(
-        'Falta OPENMAINT_CLEANING_TEAM_ID: se listan todos los empleados, no solo Auxiliar operativo',
-      );
-      return undefined;
-    }
-
-    return value;
   }
 
   /**

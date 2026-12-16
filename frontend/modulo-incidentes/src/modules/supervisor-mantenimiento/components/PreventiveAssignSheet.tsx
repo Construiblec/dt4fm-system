@@ -37,9 +37,14 @@ export const PreventiveAssignSheet = ({
   const [error, setError] = useState<string | null>(null);
   const [assigneeId, setAssigneeId] = useState<number | null>(null);
 
+  const [supplierIds, setSupplierIds] = useState<number[]>([]);
+
   useEffect(() => {
     listAssignees()
-      .then((response) => setEmployees(response.data))
+      .then((response) => {
+        setEmployees(response.data);
+        setSupplierIds(response.meta.supplierIds);
+      })
       .catch((err) =>
         setError(
           getApiErrorMessage(err, "No se pudieron cargar los empleados"),
@@ -49,16 +54,10 @@ export const PreventiveAssignSheet = ({
   }, []);
 
   const selfId = getEmployeeId();
-  const currentAssignee = employees.find(
-    (employee) => employee.id === maintenance.assignee?.id,
-  );
-  // La lista no incluye proveedores ni clientes: si quien atiende falta, está bloqueado
   const blockedBySupplier =
     isReassign &&
-    !loading &&
-    employees.length > 0 &&
     maintenance.assignee != null &&
-    !currentAssignee;
+    supplierIds.includes(maintenance.assignee.id);
 
   const groups = useMemo(
     () =>

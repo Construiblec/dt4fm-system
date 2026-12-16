@@ -81,7 +81,13 @@ export class MaintenanceSupervisionController {
 
   @Get('assignees')
   @ApiOperation({
-    summary: 'Empleados candidatos a cesionario, opcionalmente por equipo',
+    summary: 'Candidatos a cesionario del área que atiende la categoría',
+  })
+  @ApiQuery({
+    name: 'categoryId',
+    required: false,
+    description:
+      'Categoría del correctivo: con Limpieza (LIM) salen los de limpieza; si no, los de mantenimiento',
   })
   @ApiQuery({
     name: 'teamId',
@@ -92,9 +98,14 @@ export class MaintenanceSupervisionController {
   async listAssignees(
     @Headers('authorization') sessionId: string,
     @Query('teamId') teamId?: string,
+    @Query('categoryId') categoryId?: string,
   ) {
     await this.authorize(sessionId);
-    return this.service.listAssignees(sessionId, this.parseOptionalId(teamId));
+    return this.service.listAssignees(
+      sessionId,
+      this.parseOptionalId(teamId),
+      this.parseOptionalId(categoryId, 'categoryId'),
+    );
   }
 
   @Get(':kind/:id')
@@ -366,7 +377,7 @@ export class MaintenanceSupervisionController {
     return kind;
   }
 
-  private parseOptionalId(value?: string): number | undefined {
+  private parseOptionalId(value?: string, name = 'teamId'): number | undefined {
     if (value === undefined || value === '') {
       return undefined;
     }
@@ -374,7 +385,7 @@ export class MaintenanceSupervisionController {
     const parsed = Number(value);
 
     if (!Number.isInteger(parsed) || parsed <= 0) {
-      throw new BadRequestException('teamId debe ser un entero positivo');
+      throw new BadRequestException(`${name} debe ser un entero positivo`);
     }
 
     return parsed;

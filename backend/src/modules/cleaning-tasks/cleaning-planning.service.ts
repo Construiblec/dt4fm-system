@@ -850,15 +850,19 @@ export class CleaningPlanningService implements CleaningPlanningContract {
     const units = new Map<number, () => Promise<boolean>>();
     return {
       deadline,
-      team: once(async () => {
-        const teamId = this.cleaningTeamId();
-        return this.source('el equipo de limpieza', deadline, async () =>
-          requireList(await this.gateway.listEmployees(teamId)).map((e) => ({
-            ...e,
-            _id: Number(e._id),
-          })),
-        );
-      }),
+      team: once(() =>
+        this.source('el equipo de limpieza', deadline, async () => {
+          const all = requireList(await this.gateway.listEmployees()).map(
+            (e) => ({ ...e, _id: Number(e._id) }),
+          );
+          // Con los de prueba: `listCleaners` los oculta al listar.
+          return this.testData.filterByArea(all, 'cleaning', true, (e) => ({
+            id: e._id,
+            teamId: e.Team,
+            teamCode: e._Team_code,
+          }));
+        }),
+      ),
       checklists: once(async () => {
         const options = await this.source('los checklists', deadline, () =>
           this.gateway.listChecklistOptions(),
@@ -990,16 +994,6 @@ export class CleaningPlanningService implements CleaningPlanningContract {
         )
         .map(toCleanerCleaning),
     };
-  }
-
-  private cleaningTeamId(): number {
-    const value = Number(this.config.get<string>('OPENMAINT_CLEANING_TEAM_ID'));
-    if (!Number.isInteger(value) || value <= 0) {
-      throw new ServiceUnavailableException(
-        'El equipo de limpieza no está configurado',
-      );
-    }
-    return value;
   }
 
   // ─── Plazo, sesión y errores ────────────────────────────────────────────────

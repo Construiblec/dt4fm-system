@@ -278,7 +278,7 @@ describe('PreventivePlanningService', () => {
   afterEach(() => jest.useRealTimers());
 
   describe('getCatalogs', () => {
-    it('separa grupos de equipos y de espacios, y saca los equipos de las fichas de empleado', async () => {
+    it('separa grupos de equipos y de espacios', async () => {
       gateway.findGroups.mockResolvedValue([
         { _id: 1, Code: 'R-Shower', Description: 'Republica - Ducha' },
         { _id: 2, Code: 'R-Units', Description: 'República - Unidades' },
@@ -288,15 +288,6 @@ describe('PreventivePlanningService', () => {
           Description: 'República - Áreas comunales',
         },
       ]);
-      openmaint.getEmployees.mockResolvedValue({
-        data: [
-          { _id: 1, Team: 20, _Team_description: 'Mantenimiento' },
-          { _id: 2, Team: 20, _Team_description: 'Mantenimiento' },
-          { _id: 3, Team: 10, _Team_description: 'Auxiliar operativo' },
-          { _id: 4, Team: null },
-        ],
-      });
-
       const { data } = await service.getCatalogs(SID, 564939);
 
       expect(gateway.findGroups).toHaveBeenCalledWith(SID, 564939);
@@ -311,10 +302,6 @@ describe('PreventivePlanningService', () => {
       expect(data.spaceGroups.map((group) => group.targetType)).toEqual([
         'common_area',
         'unit',
-      ]);
-      expect(data.teams).toEqual([
-        { id: 10, name: 'Auxiliar operativo' },
-        { id: 20, name: 'Mantenimiento' },
       ]);
       expect(data.activityTypes.map((type) => type.kind)).toEqual([
         'posneg',
@@ -1009,7 +996,6 @@ describe('PreventivePlanningService', () => {
       siteId: 564939,
       groupId: 595444,
       checklistId: 7,
-      teamId: 2397132,
       frequency: { every: 2, unit: 'months' as const },
       firstDueDate: '2027-01-31',
       endDate: null,
@@ -1021,6 +1007,12 @@ describe('PreventivePlanningService', () => {
     });
 
     beforeEach(() => {
+      openmaint.getEmployees.mockResolvedValue({
+        data: [
+          { _id: 8, Team: 5, _Team_code: 'Limp' },
+          { _id: 9, Team: 2397132, _Team_code: 'Mant' },
+        ],
+      });
       gateway.findGroups.mockResolvedValue([
         { _id: 595444, Code: 'R-SolarThermal' },
         { _id: 2, Code: 'R-Units' },
@@ -1029,6 +1021,15 @@ describe('PreventivePlanningService', () => {
         _id: 7,
         Description: 'Colectores',
       });
+    });
+
+    it('409 sin nadie en el equipo de mantenimiento', async () => {
+      openmaint.getEmployees.mockResolvedValue({ data: [] });
+
+      await expect(service.createPlan(SID, dto())).rejects.toBeInstanceOf(
+        ConflictException,
+      );
+      expect(gateway.createCard).not.toHaveBeenCalled();
     });
 
     it('con quien lo crea, lo marca como puntual', async () => {
@@ -1127,10 +1128,9 @@ describe('PreventivePlanningService', () => {
       expect(gateway.updateCard).not.toHaveBeenCalled();
     });
 
-    it('con preventivos, cambia nombre y equipo, y alarga el fin', async () => {
+    it('con preventivos, cambia el nombre y alarga el fin', async () => {
       await service.updatePlan(SID, 100, {
         name: 'Colectores H5',
-        teamId: 9,
         endDate: '2027-12-31',
       });
 
@@ -1140,7 +1140,6 @@ describe('PreventivePlanningService', () => {
         100,
         {
           Name: 'Colectores H5',
-          Team: 9,
           Frequency: 2,
           FrequencyUM: FREQUENCY_UNIT_IDS.MONTHS,
           FirstDueExecDate: '2027-01-13T12:00:00-05:00',

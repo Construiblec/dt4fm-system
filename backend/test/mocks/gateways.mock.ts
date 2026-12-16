@@ -469,6 +469,9 @@ export const createTestDataVisibilityMock = () => ({
   isHiddenEmployee: jest.fn().mockResolvedValue(false),
   isHiddenTeam: jest.fn().mockResolvedValue(false),
   isHiddenPerson: jest.fn().mockResolvedValue(false),
+  filterByArea: jest
+    .fn<Promise<any[]>, [any[], string?, boolean?, unknown?]>()
+    .mockImplementation((people) => Promise.resolve(people)),
   filterCards: jest
     .fn<Promise<any[]>, [any[], boolean?, unknown?]>()
     .mockImplementation((cards) => Promise.resolve(cards)),

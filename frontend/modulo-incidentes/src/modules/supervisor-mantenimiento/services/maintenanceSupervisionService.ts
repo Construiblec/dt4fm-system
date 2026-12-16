@@ -128,10 +128,11 @@ export const getMaintenanceEvidence = async (
   }
 };
 
+/** Solo el área que atiende la categoría; sin ella, mantenimiento. */
 export const listAssignees = async (
-  teamId?: number,
+  categoryId?: number,
 ): Promise<AssigneesResponse> => {
-  const query = teamId !== undefined ? `?teamId=${teamId}` : "";
+  const query = categoryId !== undefined ? `?categoryId=${categoryId}` : "";
 
   try {
     const { data } = await api.get<AssigneesResponse>(
@@ -212,15 +213,11 @@ export const rejectCorrective = async (
   }
 };
 
-/**
- * `teamId` solo se manda cuando el paso admite cambiar de equipo; el backend lo
- * ignora y lo registra en el log en los demás casos.
- */
+/** El equipo de la orden lo pone el backend según el responsable. */
 export const updateAssignee = async (
   kind: MaintenanceKind,
   id: number,
   assigneeId: number,
-  teamId?: number,
   notes?: string,
 ): Promise<MaintenanceResponse> => {
   try {
@@ -228,7 +225,6 @@ export const updateAssignee = async (
       `/maintenance-supervision/${kind}/${id}/assignee`,
       {
         assigneeId,
-        ...(teamId !== undefined ? { teamId } : {}),
         ...(notes ? { notes } : {}),
       },
       { headers: getAuthHeaders() },

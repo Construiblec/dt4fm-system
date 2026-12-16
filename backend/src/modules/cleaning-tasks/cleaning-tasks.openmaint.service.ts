@@ -50,6 +50,7 @@ export type EmployeeCard = {
   _type?: string;
   Description?: string;
   Team?: number | null;
+  _Team_code?: string | null;
   _Team_description?: string | null;
 };
 
@@ -876,28 +877,21 @@ export class CleaningTasksOpenmaintService {
   /**
    * Empleados que pueden ser `Employee` de una limpieza: la clase `Employee`
    * completa (internos y externos), porque la referencia en openMAINT la
-   * admite. Con `teamId`, solo los de ese equipo. Sesión interna: es dato de
-   * referencia.
+   * admite. El área la filtra quien llama. Sesión interna: es dato de referencia.
    */
-  async listEmployees(teamId?: number): Promise<{ data: EmployeeCard[] }> {
+  async listEmployees(): Promise<{ data: EmployeeCard[] }> {
     return this.executeWithRetry(async (sessionId) => {
-      const filter = teamId
-        ? `&filter=${encodeURIComponent(
-            JSON.stringify({
-              attribute: {
-                simple: {
-                  attribute: 'Team',
-                  operator: 'equal',
-                  value: [String(teamId)],
-                },
-              },
-            }),
-          )}`
-        : '';
-      return (await this.client.get(
-        `/classes/Employee/cards?limit=500${filter}`,
-        sessionId,
-      )) as { data: EmployeeCard[] };
+      const data: EmployeeCard[] = [];
+      for (;;) {
+        const page = (await this.client.get(
+          `/classes/Employee/cards?limit=500&offset=${data.length}`,
+          sessionId,
+        )) as { data?: EmployeeCard[] };
+        // Sin `data` es un fallo, no una lista vacía.
+        if (!page.data) throw new Error('respuesta sin data');
+        data.push(...page.data);
+        if (page.data.length < 500) return { data };
+      }
     }, 'listEmployees').catch((error) => {
       this.logger.error(`Error al listar empleados — ${describeError(error)}`);
       throw new InternalServerErrorException(

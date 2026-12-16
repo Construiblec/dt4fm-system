@@ -162,7 +162,6 @@ process.env.INTEGRATIONS_WRITE_API_KEYS = [
   .join(',');
 
 // `=` para que el `.env` local no decida a quién se puede asignar.
-process.env.OPENMAINT_CLEANING_TEAM_ID = '2397132';
 process.env.HOSTAWAY_SYNC_DAYS = '2';
 // Equipos de mantenimiento (dos, para probar la unión); `=` para que el `.env` local no decida.
 process.env.OPENMAINT_MAINTENANCE_TEAM_IDS = '501,502';

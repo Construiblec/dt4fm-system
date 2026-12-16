@@ -96,16 +96,12 @@ describe('PreventivePlanningController (e2e)', () => {
       { _id: 1, Code: 'R-Shower', Description: 'Republica - Ducha' },
       { _id: 2, Code: 'R-Units', Description: 'República - Unidades' },
     ]);
-    mocks.openmaint.getEmployees.mockResolvedValueOnce({
-      data: [{ _id: 9, Team: 20, _Team_description: 'Mantenimiento' }],
-    });
 
     const { body } = await get('/catalogs?siteId=564939').expect(200);
 
     expect(body.data).toMatchObject({
       equipmentGroups: [{ id: 1, targetType: 'asset' }],
       spaceGroups: [{ id: 2, targetType: 'unit' }],
-      teams: [{ id: 20, name: 'Mantenimiento' }],
     });
   });
 
@@ -181,13 +177,17 @@ describe('PreventivePlanningController (e2e)', () => {
       siteId: 564939,
       groupId: 595444,
       checklistId: 7,
-      teamId: 2397132,
       frequency: { every: 1, unit: 'months' },
       firstDueDate: '2030-01-31',
       targets: [{ type: 'asset', id: 1 }],
     };
 
-    beforeEach(cleanup);
+    beforeEach(async () => {
+      mocks.openmaint.getEmployees.mockResolvedValue({
+        data: [{ _id: 9, Team: 2397132, _Team_code: 'Mant' }],
+      });
+      await cleanup();
+    });
     afterEach(async () => {
       delete process.env.PREVENTIVE_PLANNING_ENABLED;
       await cleanup();
@@ -307,7 +307,7 @@ describe('PreventivePlanningController (e2e)', () => {
         },
       );
       mocks.openmaint.getEmployees.mockResolvedValue({
-        data: [{ _id: ASSIGNEE, Team: plan().Team }],
+        data: [{ _id: ASSIGNEE, Team: plan().Team, _Team_code: 'Mant' }],
       });
       mocks.preventiveOpenmaint.findWithTasklist.mockImplementation(
         (_sid: string, id: number) =>
@@ -625,7 +625,6 @@ describe('PreventivePlanningController (e2e)', () => {
       siteId: 564939,
       groupId: 595444,
       checklistId: 7,
-      teamId: plan().Team,
       targets: [
         { type: 'asset', id: 1 },
         { type: 'asset', id: 2 },
@@ -668,7 +667,7 @@ describe('PreventivePlanningController (e2e)', () => {
       );
       gateway.createPreventive.mockImplementation(() => Promise.resolve(++seq));
       mocks.openmaint.getEmployees.mockResolvedValue({
-        data: [{ _id: ASSIGNEE, Team: plan().Team }],
+        data: [{ _id: ASSIGNEE, Team: plan().Team, _Team_code: 'Mant' }],
       });
       const card = (id: number, ProcessStatus: number) => ({
         data: {
@@ -762,8 +761,13 @@ describe('PreventivePlanningController (e2e)', () => {
     });
 
     it('si la ejecución no arranca, deshace el plan', async () => {
+      // Valida al responsable y fija el equipo del plan; falla al arrancar.
+      const team = {
+        data: [{ _id: ASSIGNEE, Team: plan().Team, _Team_code: 'Mant' }],
+      };
       mocks.openmaint.getEmployees
-        .mockResolvedValueOnce({ data: [{ _id: ASSIGNEE, Team: plan().Team }] })
+        .mockResolvedValueOnce(team)
+        .mockResolvedValueOnce(team)
         .mockRejectedValueOnce(new Error('caído'));
 
       await send('post', '/one-offs', oneOff()).expect(502);

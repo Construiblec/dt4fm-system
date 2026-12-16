@@ -50,7 +50,12 @@ describe('MaintenanceSupervisionService (asignación)', () => {
     notifyCorrectiveAssigned: jest.fn(),
     notifyPreventiveAssigned: jest.fn(),
   };
+  const testData = createTestDataVisibilityMock();
   const categories = {
+    list: jest.fn().mockResolvedValue([
+      { id: 10, code: 'MNT' },
+      { id: 20, code: 'LIM' },
+    ]),
     resolve: jest.fn().mockResolvedValue({
       category: { id: 10 },
       subcategory: { id: 11, name: 'Agua', isOther: false },
@@ -98,7 +103,7 @@ describe('MaintenanceSupervisionService (asignación)', () => {
       pushDispatch as never,
       {} as never,
       categories as never,
-      createTestDataVisibilityMock() as never,
+      testData as never,
       checklist as never,
     );
   });
@@ -153,8 +158,18 @@ describe('MaintenanceSupervisionService (asignación)', () => {
 
   describe('listAssignees', () => {
     it('excluye proveedores y clientes', async () => {
-      const { data } = await service.listAssignees('sid');
+      const { data, meta } = await service.listAssignees('sid');
       expect(data.map((e) => e.id)).toEqual([1, 2, 3]);
+      expect(meta.supplierIds).toEqual([4, 5]);
+    });
+
+    it.each([
+      [undefined, 'maintenance'],
+      [10, 'maintenance'],
+      [20, 'cleaning'],
+    ])('con la categoría %s pide el área %s', async (categoryId, area) => {
+      await service.listAssignees('sid', undefined, categoryId);
+      expect(testData.filterByArea.mock.calls[0][1]).toBe(area);
     });
   });
 
@@ -170,6 +185,14 @@ describe('MaintenanceSupervisionService (asignación)', () => {
         expect(corrective.advance).not.toHaveBeenCalled();
       },
     );
+
+    it('400 si el responsable no es del área', async () => {
+      testData.filterByArea.mockResolvedValueOnce([]);
+      await expect(
+        service.assignCorrective('sid', 100, { assigneeId: 1 }),
+      ).rejects.toThrow('equipo de mantenimiento');
+      expect(corrective.advance).not.toHaveBeenCalled();
+    });
 
     it('404 si el empleado no existe', async () => {
       await expect(
@@ -196,10 +219,10 @@ describe('MaintenanceSupervisionService (asignación)', () => {
       expect(teamWritten(corrective.advance)).toBe(502);
     });
 
-    it('sin teamId y con equipo en la orden, lo conserva', async () => {
+    it('sin teamId, el equipo de la orden pasa al del responsable', async () => {
       useCorrective(CM_STATUS_IDS.ASSIGNMENT, { Team: 501 });
       await service.assignCorrective('sid', 100, { assigneeId: 2 });
-      expect(teamWritten(corrective.advance)).toBeUndefined();
+      expect(teamWritten(corrective.advance)).toBe(502);
     });
 
     it('un teamId explícito gana', async () => {
@@ -272,14 +295,14 @@ describe('MaintenanceSupervisionService (asignación)', () => {
       expect(teamWritten(corrective.saveFields)).toBe(502);
     });
 
-    it('con equipo en la orden lo conserva; con teamId lo cambia', async () => {
+    it('el equipo sigue al responsable, salvo teamId explícito', async () => {
       useCorrective(CM_STATUS_IDS.MANAGEMENT, { Team: 501 });
       await service.updateAssignee('sid', 'corrective', 100, 2);
-      expect(teamWritten(corrective.saveFields)).toBeUndefined();
+      expect(teamWritten(corrective.saveFields)).toBe(502);
 
       corrective.saveFields.mockClear();
-      await service.updateAssignee('sid', 'corrective', 100, 2, 502);
-      expect(teamWritten(corrective.saveFields)).toBe(502);
+      await service.updateAssignee('sid', 'corrective', 100, 2, 501);
+      expect(teamWritten(corrective.saveFields)).toBe(501);
     });
 
     it('en ejecución no escribe equipo', async () => {

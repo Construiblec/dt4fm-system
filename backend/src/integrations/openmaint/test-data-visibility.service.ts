@@ -27,6 +27,14 @@ const PAGE_LIMIT = 500;
 /** Más unidades ocultas que esto no caben en el filtro de CMDBuild: se filtra en memoria. */
 export const MAX_UNIT_CONDITIONS = 30;
 
+/** Códigos (`Team.Code`) de quienes se pueden asignar en cada área. */
+export const AREA_TEAM_CODES = {
+  cleaning: ['Limp', 'Multi'],
+  maintenance: ['Mant', 'Multi'],
+} as const satisfies Record<string, readonly string[]>;
+
+export type TeamArea = keyof typeof AREA_TEAM_CODES;
+
 /** Oculta a usuarios reales lo marcado `IsTest=true` (Site, Employee, Team); los usuarios de prueba lo ven. */
 @Injectable()
 export class TestDataVisibilityService {
@@ -194,6 +202,31 @@ export class TestDataVisibilityService {
       employees.has(person.id) ||
       (person.teamId != null && teams.has(person.teamId))
     );
+  }
+
+  /**
+   * Candidatos a asignar en un área. Los de prueba salen en todas, sin importar
+   * el equipo, pero solo para usuarios de prueba.
+   */
+  async filterByArea<T>(
+    people: T[],
+    area: TeamArea,
+    includeTestData: boolean,
+    pick: (person: T) => {
+      id: number;
+      teamId?: number | null;
+      teamCode?: string | null;
+    },
+  ): Promise<T[]> {
+    const { employees, teams } = await this.getSets();
+    const codes: readonly string[] = AREA_TEAM_CODES[area];
+    return people.filter((person) => {
+      const { id, teamId, teamCode } = pick(person);
+      if (employees.has(id) || (teamId != null && teams.has(teamId))) {
+        return includeTestData;
+      }
+      return codes.includes(teamCode?.trim() ?? '');
+    });
   }
 
   /** Quita de la lista los elementos cuyo id (o ids) estén ocultos. */

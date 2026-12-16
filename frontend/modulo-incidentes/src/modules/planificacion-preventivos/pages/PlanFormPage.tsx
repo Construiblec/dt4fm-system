@@ -95,7 +95,6 @@ const PlanForm = ({
   const [checklistId, setChecklistId] = useState<number | null>(
     plan?.checklist?.id ?? null,
   );
-  const [teamId, setTeamId] = useState<number | null>(plan?.team?.id ?? null);
   // `null`: aún sin tocar, valen los de por defecto.
   const [picked, setPicked] = useState<number[] | null>(
     initial?.targetIds ?? null,
@@ -140,7 +139,6 @@ const PlanForm = ({
       !spaceGroup &&
       `Este edificio aún no tiene el grupo de ${NOUNS[kind].many}.`,
     !checklistId && "Elige el checklist.",
-    !teamId && "Elige el equipo de trabajo.",
     selected.size === 0 && `Elige al menos un ${NOUNS[kind].one}.`,
     scheduleError,
     plan && endDate && !isDate(endDate) && "La fecha de fin no es válida.",
@@ -156,7 +154,6 @@ const PlanForm = ({
       if (plan) {
         const update: PlanUpdate = {};
         if (name.trim() !== plan.name) update.name = name.trim();
-        if (teamId !== plan.team?.id) update.teamId = teamId as number;
         if ((endDate || null) !== plan.endDate)
           update.endDate = endDate || null;
         if (!sameIds([...selected], initial?.targetIds ?? []))
@@ -171,7 +168,6 @@ const PlanForm = ({
           siteId: siteId as number,
           groupId: effectiveGroupId as number,
           checklistId: checklistId as number,
-          teamId: teamId as number,
           frequency: { every: s.every, unit: s.unit },
           firstDueDate: s.firstDueDate,
           endDate: s.endDate,
@@ -241,27 +237,6 @@ const PlanForm = ({
                   {(buildings.data ?? []).map((b) => (
                     <option key={b.id} value={b.id}>
                       {b.name}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-
-              <Field
-                label="Equipo de trabajo"
-                htmlFor="plan-team"
-                required
-                hint="El responsable de cada preventivo se elige entre las personas de este equipo."
-              >
-                <select
-                  id="plan-team"
-                  value={teamId ?? ""}
-                  onChange={(e) => setTeamId(Number(e.target.value) || null)}
-                  className={inputClass(tried && !teamId)}
-                >
-                  <option value="">Elige un equipo</option>
-                  {(catalogs.data?.teams ?? []).map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.name}
                     </option>
                   ))}
                 </select>

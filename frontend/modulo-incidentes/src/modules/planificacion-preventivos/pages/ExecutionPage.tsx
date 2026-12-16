@@ -133,7 +133,7 @@ export const ExecutionPage = () => {
   const queryClient = useQueryClient();
   const execution = useExecution(id);
   const plan = usePlan(execution.data?.plan.id ?? 0, !!execution.data);
-  const members = useTeamMembers(plan.data?.team?.id);
+  const members = useTeamMembers();
   const [canceling, setCanceling] = useState<ExecutionItem | null>(null);
   const [retrying, setRetrying] = useState(false);
   const [retryError, setRetryError] = useState<string | null>(null);

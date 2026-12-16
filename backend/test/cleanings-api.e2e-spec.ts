@@ -1171,7 +1171,7 @@ describe('CleaningsApiController (e2e)', () => {
         const res = await get(cleanersUrl(), KEYS.apoyo).expect(200);
 
         expect(res.body.meta).toEqual({ from: FROM, to: TO });
-        expect(listEmployees).toHaveBeenCalledWith(2397132);
+        expect(listEmployees).toHaveBeenCalled();
         expect(res.body.data).toEqual([
           {
             id: 7011,
@@ -1264,23 +1264,6 @@ describe('CleaningsApiController (e2e)', () => {
           expectNoLeaks(res.body);
         },
       );
-
-      it('cleaners: 503 sin equipo configurado', async () => {
-        const original = process.env.OPENMAINT_CLEANING_TEAM_ID;
-        process.env.OPENMAINT_CLEANING_TEAM_ID = '';
-        try {
-          const res = await get(
-            cleanersUrl('2026-12-06T05:00:00Z', '2026-12-07T05:00:00Z'),
-            KEYS.apoyo,
-          ).expect(503);
-          expectNoLeaks(res.body);
-        } finally {
-          process.env.OPENMAINT_CLEANING_TEAM_ID = original;
-        }
-        expect(
-          mocks.cleaningTasksOpenmaint.listEmployees,
-        ).not.toHaveBeenCalled();
-      });
 
       it('checklists: un fallo no se guarda y la plantilla de supervisión no sale', async () => {
         const { listChecklistOptions } = mocks.cleaningTasksOpenmaint;

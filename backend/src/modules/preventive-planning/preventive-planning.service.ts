@@ -203,21 +203,17 @@ export class PreventivePlanningService {
     private readonly oneOffs: Repository<PreventiveOneOff>,
   ) {}
 
-  /** Grupos del edificio, equipos de trabajo y tipos de actividad. */
+  /** Grupos del edificio, sus activos y tipos de actividad. */
   async getCatalogs(sessionId: string, siteId: number) {
     const include = await this.testData.canSeeTestData(sessionId);
     if (!include && (await this.testData.isHiddenSite(siteId))) {
       throw new NotFoundException('Edificio no encontrado');
     }
 
-    const [groups, employees, assets, systems] = await Promise.all([
+    const [groups, assets, systems] = await Promise.all([
       this.call(
         () => this.gateway.findGroups(sessionId, siteId),
         'No se pudieron consultar los grupos del edificio',
-      ),
-      this.call(
-        () => this.openmaint.getEmployees(sessionId),
-        'No se pudieron consultar los equipos de trabajo',
       ),
       this.call(
         () => this.gateway.findBuildingAssets(sessionId, siteId),
@@ -242,18 +238,6 @@ export class PreventivePlanningService {
     const systemOf = new Map<number, number>();
     systems.forEach((system, index) =>
       systemAssets[index].forEach((id) => systemOf.set(id, system._id)),
-    );
-
-    // El rol no lee `Team`: los equipos salen de las fichas de empleado.
-    const teams = new Map<number, Ref>();
-    for (const employee of employees.data ?? []) {
-      const team = ref(employee.Team, employee._Team_description);
-      if (team) teams.set(team.id, team);
-    }
-    const visibleTeams = await this.testData.filterCards(
-      [...teams.values()],
-      include,
-      (team) => ({ teamId: team.id }),
     );
 
     const toGroup = (group: (typeof groups)[number]) => ({
@@ -288,7 +272,6 @@ export class PreventivePlanningService {
             assetIds: systemAssets[index].filter((id) => assetIds.has(id)),
           }))
           .sort(byName),
-        teams: visibleTeams.sort(byName),
         activityTypes: ACTIVITY_TYPES,
       },
     };
@@ -866,6 +849,7 @@ export class PreventivePlanningService {
       dto.targets,
     );
 
+    const teamId = await this.maintenanceTeamId(sessionId);
     const planId = await this.call(
       () =>
         this.gateway.createCard(sessionId, PREV_MAINT_CONFIG_CLASS, {
@@ -875,7 +859,7 @@ export class PreventivePlanningService {
           Site: dto.siteId,
           CISubset: dto.groupId,
           PrevMaintDef: dto.checklistId,
-          Team: dto.teamId,
+          Team: teamId,
           Forewarn: PLAN_FOREWARN,
           Duration: PLAN_DURATION,
           ...this.scheduleBody(schedule),
@@ -968,7 +952,6 @@ export class PreventivePlanningService {
 
     const body = {
       ...(dto.name !== undefined ? { Name: dto.name } : {}),
-      ...(dto.teamId !== undefined ? { Team: dto.teamId } : {}),
       ...(next ? this.scheduleBody(next) : {}),
     };
     if (Object.keys(body).length > 0) {
@@ -1468,6 +1451,21 @@ export class PreventivePlanningService {
 
   private today(): LocalDate {
     return toLocalDate(new Date()) as LocalDate;
+  }
+
+  /** Los planes quedan en el equipo `Mant`; el rol no lee `Team`, sale de sus fichas. */
+  private async maintenanceTeamId(sessionId: string): Promise<number> {
+    const employees = await this.call(
+      () => this.openmaint.getEmployees(sessionId),
+      'No se pudieron consultar los equipos de trabajo',
+    );
+    const teamId = (employees.data ?? []).find(
+      (employee) => employee._Team_code?.trim() === 'Mant',
+    )?.Team;
+    if (teamId == null) {
+      throw new ConflictException('No hay nadie en el equipo de mantenimiento');
+    }
+    return teamId;
   }
 
   private async call<T>(operation: () => Promise<T>, reason: string) {

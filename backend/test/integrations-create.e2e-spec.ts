@@ -216,15 +216,6 @@ describe('API de integraciones: creación de tareas (e2e)', () => {
       expect(created()).not.toHaveBeenCalled();
     });
 
-    it('503 al asignar operario sin equipo de limpieza configurado', async () => {
-      await withEnv({ OPENMAINT_CLEANING_TEAM_ID: '' }, async () => {
-        const res = await call(CLEANINGS, { ...CLEANING, employeeId: 7001 });
-
-        expect(res.status).toBe(503);
-        expect(created()).not.toHaveBeenCalled();
-      });
-    });
-
     it('502 «comprobar antes de repetir» si falla el POST, sin reintentar', async () => {
       created().mockRejectedValueOnce(upstreamError(500));
 

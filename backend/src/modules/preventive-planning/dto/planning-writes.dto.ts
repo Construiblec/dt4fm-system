@@ -151,11 +151,6 @@ export class CreatePlanDto {
   @Min(1)
   checklistId!: number;
 
-  @ApiProperty({ description: 'Equipo de trabajo' })
-  @IsInt()
-  @Min(1)
-  teamId!: number;
-
   @ApiProperty({ type: FrequencyDto })
   @ValidateNested()
   @Type(() => FrequencyDto)
@@ -191,14 +186,6 @@ export class UpdatePlanDto {
   @IsNotEmpty()
   @MaxLength(100)
   name?: string;
-
-  @ApiPropertyOptional({
-    description: 'Vale para los preventivos que se creen después',
-  })
-  @IsOptional()
-  @IsInt()
-  @Min(1)
-  teamId?: number;
 
   @ApiPropertyOptional({
     type: FrequencyDto,
@@ -290,11 +277,6 @@ export class CreateOneOffDto {
   @IsInt()
   @Min(1)
   checklistId!: number;
-
-  @ApiProperty({ description: 'Equipo de trabajo' })
-  @IsInt()
-  @Min(1)
-  teamId!: number;
 
   @ApiProperty({ type: [TargetRefDto] })
   @IsArray()

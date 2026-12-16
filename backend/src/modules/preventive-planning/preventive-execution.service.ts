@@ -15,6 +15,7 @@ import { ReadLimiter } from '../../common/integrations/read-limiter';
 import { upstreamStatus } from '../../common/integrations/upstream.util';
 import { describeError } from '../../common/logging/describe-error.util';
 import { OpenmaintService } from '../../integrations/openmaint/openmaint.service';
+import { TestDataVisibilityService } from '../../integrations/openmaint/test-data-visibility.service';
 import type { ChecklistRawItem } from '../preventive-maintenance/preventive-maintenance.openmaint.service';
 import { PreventiveMaintenanceOpenmaintService } from '../preventive-maintenance/preventive-maintenance.openmaint.service';
 import {
@@ -128,6 +129,7 @@ export class PreventiveExecutionService implements OnApplicationBootstrap {
     @InjectRepository(PreventiveExecutionItem)
     private readonly items: Repository<PreventiveExecutionItem>,
     private readonly push: PushDispatchService,
+    private readonly testData: TestDataVisibilityService,
   ) {}
 
   /**
@@ -211,7 +213,7 @@ export class PreventiveExecutionService implements OnApplicationBootstrap {
       );
     }
 
-    await this.checkAssignee(sessionId, dto.assigneeId, ctx.plan.Team);
+    await this.checkAssignee(sessionId, dto.assigneeId);
 
     const taken = await this.takenTargets(
       sessionId,
@@ -280,7 +282,7 @@ export class PreventiveExecutionService implements OnApplicationBootstrap {
         'El inicio previsto es posterior a la fecha límite',
       );
     }
-    await this.checkAssignee(sessionId, dto.assigneeId, dto.teamId);
+    await this.checkAssignee(sessionId, dto.assigneeId);
 
     const { data: plan } = await this.planning.createPlan(
       sessionId,
@@ -289,7 +291,6 @@ export class PreventiveExecutionService implements OnApplicationBootstrap {
         siteId: dto.siteId,
         groupId: dto.groupId,
         checklistId: dto.checklistId,
-        teamId: dto.teamId,
         frequency: { every: daysBetween(start, due) + 1, unit: 'days' },
         firstDueDate: due,
         endDate: due,
@@ -320,20 +321,21 @@ export class PreventiveExecutionService implements OnApplicationBootstrap {
   }
 
   /** openMAINT solo filtra el equipo en su propia pantalla: aquí se comprueba. */
-  private async checkAssignee(
-    sessionId: string,
-    assigneeId: number,
-    teamId?: number | null,
-  ) {
+  private async checkAssignee(sessionId: string, assigneeId: number) {
     const employees = await this.call(
       () => this.openmaint.getEmployees(sessionId),
       'No se pudieron consultar los empleados',
     );
-    const assignee = (employees.data ?? []).find(
-      (employee) => employee._id === assigneeId,
+    const team = await this.testData.filterByArea(
+      employees.data ?? [],
+      'maintenance',
+      await this.testData.canSeeTestData(sessionId),
+      (e) => ({ id: e._id, teamId: e.Team, teamCode: e._Team_code }),
     );
-    if (!assignee || assignee.Team !== teamId) {
-      throw new BadRequestException('El responsable no es del equipo del plan');
+    if (!team.some((employee) => employee._id === assigneeId)) {
+      throw new BadRequestException(
+        'El responsable no es del equipo de mantenimiento',
+      );
     }
   }
 

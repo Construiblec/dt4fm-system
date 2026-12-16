@@ -650,14 +650,6 @@ describe('API de limpiezas: escritura (e2e)', () => {
       expect(writes()).toEqual([]);
     });
 
-    it('sin equipo configurado: 503 solo si se asigna a alguien', async () => {
-      await withEnv({ OPENMAINT_CLEANING_TEAM_ID: '' }, async () => {
-        expect((await patch({ employeeId: 7001 })).status).toBe(503);
-        expect(writes()).toEqual([]);
-        expect((await patch({ observations: 'x' })).status).toBe(200);
-      });
-    });
-
     it('404 si la limpieza no existe', async () => {
       expect((await patch({ observations: 'x' }, 9999)).status).toBe(404);
       expect((await cancel({ reason: 'x' }, 9999)).status).toBe(404);

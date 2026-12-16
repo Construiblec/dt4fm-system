@@ -1182,41 +1182,6 @@ describe('CleaningTasksController (e2e)', () => {
           .expect(403);
       });
 
-      describe('equipo de operarios', () => {
-        const original = process.env.OPENMAINT_CLEANING_TEAM_ID;
-
-        afterEach(() => {
-          process.env.OPENMAINT_CLEANING_TEAM_ID = original;
-        });
-
-        it('pide solo los del equipo de OPENMAINT_CLEANING_TEAM_ID', async () => {
-          process.env.OPENMAINT_CLEANING_TEAM_ID = '2397199';
-          asCoordinator();
-
-          await request(app.getHttpServer())
-            .get('/cleaning-tasks/employees')
-            .set('x-session-token', token)
-            .expect(200);
-
-          expect(
-            mocks.cleaningTasksOpenmaint.listEmployees,
-          ).toHaveBeenCalledWith(2397199);
-        });
-
-        it('sin la variable, los pide todos', async () => {
-          delete process.env.OPENMAINT_CLEANING_TEAM_ID;
-          asCoordinator();
-
-          await request(app.getHttpServer())
-            .get('/cleaning-tasks/employees')
-            .set('x-session-token', token)
-            .expect(200);
-
-          expect(
-            mocks.cleaningTasksOpenmaint.listEmployees,
-          ).toHaveBeenCalledWith(undefined);
-        });
-      });
     });
 
     describe('Checklists', () => {

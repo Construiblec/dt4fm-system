@@ -250,7 +250,7 @@ describe('CleaningPlanningService', () => {
           },
         ],
       ]);
-      expect(gateway.listEmployees).toHaveBeenCalledWith(2397132);
+      expect(gateway.listEmployees).toHaveBeenCalled();
       expect(gateway.getUnitByIdWithSession).toHaveBeenCalledWith(12);
     });
 
@@ -460,28 +460,6 @@ describe('CleaningPlanningService', () => {
       await service.update(10, { employeeId: 99, observations: 'x' }, 'app');
       expect(gateway.listEmployees).not.toHaveBeenCalled();
     });
-
-    it.each([undefined, '', 'abc', '0', '-3', '1.5'])(
-      'equipo sin configurar (%j) => 503 solo si hace falta',
-      async (value) => {
-        const { service, config, gateway, bodies } = build();
-        config.get.mockReturnValue(value);
-
-        await expectError(
-          service.update(10, { employeeId: 7 }, 'app'),
-          ServiceUnavailableException,
-        );
-        expect(gateway.listEmployees).not.toHaveBeenCalled();
-        expect(bodies()).toEqual([]);
-
-        const { result } = await service.update(
-          10,
-          { employeeId: null },
-          'app',
-        );
-        expect(result).toBe('applied');
-      },
-    );
 
     it.each([41, 999])('checklist %d => 400', async (checklistId) => {
       const { service, bodies } = build();
@@ -1308,17 +1286,6 @@ describe('CleaningPlanningService', () => {
       expect(gateway.createCleaningTask).not.toHaveBeenCalled();
     });
 
-    it('503 al asignar operario sin OPENMAINT_CLEANING_TEAM_ID', async () => {
-      const { service, config, gateway } = build([]);
-      config.get.mockReturnValue(undefined);
-
-      await expectError(
-        service.create({ ...base, employeeId: 5 }, 'app'),
-        ServiceUnavailableException,
-      );
-      expect(gateway.createCleaningTask).not.toHaveBeenCalled();
-    });
-
     it('503 sin sesión de servicio', async () => {
       const { service, session, gateway } = build([]);
       session.getSessionId.mockResolvedValue(null);
@@ -1680,22 +1647,6 @@ describe('CleaningPlanningService', () => {
       ]);
     });
 
-    it('sin equipo configurado => 503 solo en quien lo necesita', async () => {
-      const { service, config } = build([task(10), task(11)]);
-      config.get.mockReturnValue(undefined);
-      const results = await service.batch(
-        [
-          { id: 10, employeeId: 7 },
-          { id: 11, employeeId: null },
-        ],
-        run,
-      );
-      expect(results.map((r) => r.error?.statusCode ?? r.result)).toEqual([
-        503,
-        'applied',
-      ]);
-    });
-
     it('si no se puede leer la agenda falla solo quien la necesita, sin escribirse', async () => {
       const { service, gateway, bodies } = build([
         task(10),
@@ -1947,13 +1898,8 @@ describe('CleaningPlanningService', () => {
       );
     });
 
-    it('sin equipo => 503; equipo o agenda ilegibles => 502', async () => {
-      const { service, config, gateway } = build();
-      config.get.mockReturnValueOnce(undefined);
-      await expectError(
-        service.listCleaners(from, to),
-        ServiceUnavailableException,
-      );
+    it('equipo o agenda ilegibles => 502', async () => {
+      const { service, gateway } = build();
       gateway.listEmployees.mockResolvedValueOnce({});
       await expectError(service.listCleaners(from, to), BadGatewayException);
       gateway.getAllTasks.mockRejectedValueOnce(wrapped());

@@ -105,7 +105,7 @@ Todo se escribe con la cuenta de servicio. Por eso el backend comprueba rol, fas
 
 - la novedad debe pertenecer a la supervisión;
 - la foto debe estar en la lista de adjuntos de esa novedad;
-- el Corrector debe pertenecer al equipo `OPENMAINT_CLEANING_TEAM_ID`;
+- el Corrector debe pertenecer a los equipos `Limp` o `Multi`;
 - la subcategoría debe ser de LIM. La API de openMAINT no aplica el filtro CQL de la interfaz, así que esta validación la hace el backend.
 
 ## 6. Endpoints

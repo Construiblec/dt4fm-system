@@ -18,7 +18,11 @@ import {
   resolveReporter,
 } from '../../common/utils/corrective-reporter.util';
 import { OpenmaintService } from '../../integrations/openmaint/openmaint.service';
-import { TestDataVisibilityService } from '../../integrations/openmaint/test-data-visibility.service';
+import {
+  TeamArea,
+  TestDataVisibilityService,
+} from '../../integrations/openmaint/test-data-visibility.service';
+import { CLEANING_CATEGORY_CODE } from '../cleaning-tasks/constants/supervision.constants';
 import {
   correctiveTitle,
   MaintCategoryCatalogService,
@@ -161,6 +165,18 @@ export type MaintenanceEvidence = {
   /** `data:image/...;base64,…`, listo para un `<img src>` */
   dataUrl: string;
 };
+
+/** `teamCode` decide el área; no sale en la respuesta. */
+type EmployeeRow = Assignee & { teamCode: string | null };
+
+const areaOfCategory = (code?: string): TeamArea =>
+  code === CLEANING_CATEGORY_CODE ? 'cleaning' : 'maintenance';
+
+const areaPick = (employee: EmployeeRow) => ({
+  id: employee.id,
+  teamId: employee.team?.id,
+  teamCode: employee.teamCode,
+});
 
 type Kind = 'corrective' | 'preventive';
 
@@ -424,29 +440,52 @@ export class MaintenanceSupervisionService {
   }
 
   /**
-   * Candidatos a cesionario: personal de la empresa, sin proveedores ni
-   * clientes. Sin `teamId` devuelve todos; los equipos se derivan de aquí
-   * porque el rol no tiene permiso de lectura sobre `Team`.
+   * Candidatos a cesionario: personal de la empresa del área que atiende la
+   * categoría (sin ella, mantenimiento). Los equipos se derivan de aquí porque
+   * el rol no tiene permiso de lectura sobre `Team`.
    */
   async listAssignees(
     sessionId: string,
     teamId?: number,
+    categoryId?: number,
   ): Promise<{
     success: boolean;
     data: Assignee[];
-    meta: { total: number };
+    /** `supplierIds`: la lista no los trae y la UI debe saber si atienden la orden. */
+    meta: { total: number; supplierIds: number[] };
   }> {
+    const category =
+      categoryId === undefined
+        ? undefined
+        : (await this.categories.list()).find((c) => c.id === categoryId);
     const all = await this.fetchEmployees(sessionId, teamId);
-    const data = all.filter((employee) => !employee.isSupplier);
+    const inArea = await this.testData.filterByArea(
+      all.filter((employee) => !employee.isSupplier),
+      areaOfCategory(category?.code),
+      await this.testData.canSeeTestData(sessionId),
+      areaPick,
+    );
+    const data = inArea.map(({ id, name, team, isSupplier }) => ({
+      id,
+      name,
+      team,
+      isSupplier,
+    }));
 
-    return { success: true, data, meta: { total: data.length } };
+    const supplierIds = all.filter((e) => e.isSupplier).map((e) => e.id);
+
+    return {
+      success: true,
+      data,
+      meta: { total: data.length, supplierIds },
+    };
   }
 
   /** Todas las fichas, con proveedores y clientes marcados como `isSupplier`. */
   private async fetchEmployees(
     sessionId: string,
     teamId?: number,
-  ): Promise<Assignee[]> {
+  ): Promise<EmployeeRow[]> {
     const response = await this.call(
       () => this.openmaint.getEmployees(sessionId, teamId),
       'Error al consultar empleados en OpenMAINT',
@@ -469,6 +508,7 @@ export class MaintenanceSupervisionService {
               name: employee._Team_description ?? String(employee.Team),
             }
           : null,
+      teamCode: employee._Team_code ?? null,
       isSupplier: isExternalEmployeeType(employee._type),
     }));
   }
@@ -563,6 +603,11 @@ export class MaintenanceSupervisionService {
       categoryId,
       subcategoryId,
     );
+    await this.assertInArea(
+      sessionId,
+      nextAssignee,
+      areaOfCategory(category.code),
+    );
 
     // Con «Otro» sin texto nuevo se conserva el título que ya tenía.
     const title = correctiveTitle(
@@ -581,7 +626,7 @@ export class MaintenanceSupervisionService {
       fields.Priority = CM_PRIORITY_CODE_TO_ID[dto.priority];
     }
 
-    const team = this.teamToWrite(dto.teamId, card.Team, nextAssignee);
+    const team = this.teamToWrite(dto.teamId, nextAssignee);
     if (team !== undefined) fields.Team = team;
 
     if (dto.plannedStart) {
@@ -762,7 +807,8 @@ export class MaintenanceSupervisionService {
       'El preventivo no está en planificación',
     );
 
-    await this.findAssignable(sessionId, dto.assigneeId);
+    const { assignee } = await this.findAssignable(sessionId, dto.assigneeId);
+    await this.assertInArea(sessionId, assignee, 'maintenance');
 
     if (dto.teamId !== undefined) {
       this.logger.warn(
@@ -918,10 +964,18 @@ export class MaintenanceSupervisionService {
       }
 
       const nuevoEquipo = puedeCambiarEquipo
-        ? this.teamToWrite(teamId, card.Team, nextAssignee)
+        ? this.teamToWrite(teamId, nextAssignee)
         : undefined;
 
       this.assertNotSupplierAssigned(employees, card.Assignee);
+      const category = card.Category
+        ? (await this.categories.list()).find((c) => c.id === card.Category)
+        : undefined;
+      await this.assertInArea(
+        sessionId,
+        nextAssignee,
+        areaOfCategory(category?.code),
+      );
 
       const fields: Record<string, unknown> = { Assignee: assigneeId };
 
@@ -992,6 +1046,7 @@ export class MaintenanceSupervisionService {
     }
 
     this.assertNotSupplierAssigned(employees, card.Assignee);
+    await this.assertInArea(sessionId, nextAssignee, 'maintenance');
 
     const activityId = this.requireActivityId(card._tasklist, id);
 
@@ -1365,7 +1420,7 @@ export class MaintenanceSupervisionService {
   private async findAssignable(
     sessionId: string,
     assigneeId: number,
-  ): Promise<{ assignee: Assignee; employees: Assignee[] }> {
+  ): Promise<{ assignee: EmployeeRow; employees: Assignee[] }> {
     const employees = await this.fetchEmployees(sessionId);
     const assignee = employees.find((employee) => employee.id === assigneeId);
 
@@ -1379,6 +1434,24 @@ export class MaintenanceSupervisionService {
     }
 
     return { assignee, employees };
+  }
+
+  private async assertInArea(
+    sessionId: string,
+    assignee: EmployeeRow,
+    area: TeamArea,
+  ): Promise<void> {
+    const [match] = await this.testData.filterByArea(
+      [assignee],
+      area,
+      await this.testData.canSeeTestData(sessionId),
+      areaPick,
+    );
+    if (!match) {
+      throw new BadRequestException(
+        `El responsable no es del equipo de ${area === 'cleaning' ? 'limpieza' : 'mantenimiento'}`,
+      );
+    }
   }
 
   /** Una orden atendida por un proveedor no se reasigna. */
@@ -1395,14 +1468,12 @@ export class MaintenanceSupervisionService {
     }
   }
 
-  /** `teamId` explícito gana; si no, el del empleado solo cuando la orden no tiene equipo. */
+  /** El equipo de la orden sigue al responsable, salvo `teamId` explícito. */
   private teamToWrite(
     teamId: number | undefined,
-    cardTeam: number | null | undefined,
     next: Assignee,
   ): number | undefined {
-    if (teamId !== undefined) return teamId;
-    return cardTeam == null ? next.team?.id : undefined;
+    return teamId ?? next.team?.id;
   }
 
   private assertStatusIn(

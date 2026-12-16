@@ -15,6 +15,7 @@ Sin el atributo (o sin permiso) no se oculta nada por marca: el backend avisa en
 - Un usuario es de prueba si su `Employee` tiene `IsTest=true`.
 - Se oculta lo que cuelga de un edificio de prueba (correctivos, preventivos y, por su unidad, limpiezas y supervisiones), los empleados de prueba y los de equipos de prueba.
 - El edificio de `OPENMAINT_IOT_FALLBACK_SITE_ID` se trata siempre como de prueba, esté o no marcado y aunque falle la lectura de `IsTest`; así sus correctivos de alarmas IoT quedan ocultos.
+- Al asignar, cada área lista solo sus equipos (`Limp`/`Mant` + `Multi`); lo de prueba sale en ambas sin importar el equipo, solo para usuarios de prueba.
 - `/integrations/v1` no tiene usuario: siempre oculta los datos de prueba.
 - Los detalles por id de vistas de supervisión, coordinación e integraciones responden 404 a usuarios reales cuando el registro es de prueba.
 - Los endpoints «mis …» (incidentes, limpiezas y preventivos propios) y las rutas de trabajo del técnico o reportante no cambian.

@@ -147,7 +147,6 @@ export type Catalogs = {
   spaceGroups: Group[];
   assets: CatalogAsset[];
   systems: CatalogSystem[];
-  teams: Ref[];
 };
 
 /** Sin `kind`, una actividad existente conserva su tipo. */
@@ -162,7 +161,6 @@ export type PlanInput = {
   siteId: number;
   groupId: number;
   checklistId: number;
-  teamId: number;
   frequency: { every: number; unit: FrequencyUnit };
   firstDueDate: string;
   endDate: string | null;
@@ -170,7 +168,7 @@ export type PlanInput = {
 };
 
 export type PlanUpdate = Partial<
-  Pick<PlanInput, "name" | "teamId" | "endDate" | "targets">
+  Pick<PlanInput, "name" | "endDate" | "targets">
 >;
 
 export type ExecutionStatus = "running" | "done" | "partial" | "stopped";
@@ -236,7 +234,6 @@ export type OneOffInput = {
   siteId: number;
   groupId: number;
   checklistId: number;
-  teamId: number;
   targets: TargetRef[];
   assigneeId: number;
   plannedStart: string;

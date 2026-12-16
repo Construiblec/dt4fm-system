@@ -10,10 +10,7 @@ import type {
   Assignee,
   SupervisedMaintenance,
 } from "@/modules/supervisor-mantenimiento/types/SupervisedMaintenance";
-import {
-  groupAssignees,
-  teamsOf,
-} from "@/modules/supervisor-mantenimiento/utils/assigneeGroups";
+import { groupAssignees } from "@/modules/supervisor-mantenimiento/utils/assigneeGroups";
 import { getEmployeeId } from "@/shared/auth/session";
 import { BottomSheet } from "@/shared/components/BottomSheet";
 
@@ -32,43 +29,37 @@ export const CorrectiveReassignSheet = ({
   onSuccess,
 }: Props) => {
   const code = maintenance.statusCode ?? "";
-  // `Team` solo es escribible en CM07; en ejecución solo se cambia la persona
-  const teamEditable = code === "Management";
   const canAddNote = ["Assigned", "Execution"].includes(code);
 
   const [employees, setEmployees] = useState<Assignee[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [teamId, setTeamId] = useState<number | null>(null);
-  const [teamTouched, setTeamTouched] = useState(false);
   const [assigneeId, setAssigneeId] = useState<number | null>(null);
   const [notes, setNotes] = useState("");
 
+  const [supplierIds, setSupplierIds] = useState<number[]>([]);
+  const categoryId = maintenance.category?.id;
+
   useEffect(() => {
-    listAssignees()
-      .then((response) => setEmployees(response.data))
+    listAssignees(categoryId)
+      .then((response) => {
+        setEmployees(response.data);
+        setSupplierIds(response.meta.supplierIds);
+      })
       .catch((err) =>
         setError(
           getApiErrorMessage(err, "No se pudieron cargar los empleados"),
         ),
       )
       .finally(() => setLoading(false));
-  }, []);
-
-  const teams = useMemo(() => teamsOf(employees), [employees]);
+  }, [categoryId]);
 
   const selfId = getEmployeeId();
-  const currentAssignee = employees.find(
-    (employee) => employee.id === maintenance.assignee?.id,
-  );
   // Un proveedor pertenece a un solo equipo: su trabajo no se traspasa
-  // La lista no incluye proveedores ni clientes: si quien atiende falta, está bloqueado
   const blockedBySupplier =
-    !loading &&
-    employees.length > 0 &&
     maintenance.assignee != null &&
-    !currentAssignee;
+    supplierIds.includes(maintenance.assignee.id);
 
   const groups = useMemo(
     () => groupAssignees(employees, [selfId, maintenance.assignee?.id]),
@@ -88,7 +79,6 @@ export const CorrectiveReassignSheet = ({
         "corrective",
         maintenance.id,
         assigneeId,
-        teamEditable && teamId !== null ? teamId : undefined,
         canAddNote && notes.trim() ? notes.trim() : undefined,
       );
       onSuccess(response.data);
@@ -130,22 +120,11 @@ export const CorrectiveReassignSheet = ({
               id="reassignAssignee"
               value={assigneeId ?? ""}
               disabled={loading}
-              onChange={(event) => {
-                const next = event.target.value
-                  ? Number(event.target.value)
-                  : null;
-                setAssigneeId(next);
-                // Se propone su equipo solo si la orden no tiene y no se eligió uno
-                const picked = employees.find((e) => e.id === next);
-                if (
-                  teamEditable &&
-                  !teamTouched &&
-                  !maintenance.team &&
-                  picked?.team
-                ) {
-                  setTeamId(picked.team.id);
-                }
-              }}
+              onChange={(event) =>
+                setAssigneeId(
+                  event.target.value ? Number(event.target.value) : null,
+                )
+              }
               className={formInputClass}
             >
               <option value="">
@@ -162,57 +141,7 @@ export const CorrectiveReassignSheet = ({
               ))}
             </select>
             <p className="mt-1.5 text-xs text-slate-600">
-              Puedes elegir a cualquier persona de la empresa.
-            </p>
-          </div>
-        )}
-
-        {teamEditable ? (
-          <div>
-            <label htmlFor="reassignTeam" className={labelClass}>
-              Equipo de trabajo{" "}
-              <span className="font-normal text-slate-600">(opcional)</span>
-            </label>
-            <select
-              id="reassignTeam"
-              value={teamId ?? ""}
-              onChange={(event) => {
-                setTeamTouched(true);
-                setTeamId(
-                  event.target.value ? Number(event.target.value) : null,
-                );
-              }}
-              className={formInputClass}
-            >
-              <option value="">
-                {maintenance.team
-                  ? `Mantener equipo actual (${maintenance.team.name})`
-                  : "Mantener equipo actual"}
-              </option>
-              {teams.map((team) => (
-                <option key={team.id} value={team.id}>
-                  {team.name}
-                </option>
-              ))}
-            </select>
-          </div>
-        ) : (
-          <div>
-            <p className={labelClass}>
-              Equipo de trabajo{" "}
-              <span className="font-normal text-slate-600">(no editable)</span>
-            </p>
-            <div className="flex min-h-12 items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3.5">
-              <span className="text-[15px] font-semibold text-slate-900">
-                {maintenance.team?.name ?? "Sin equipo"}
-              </span>
-              <Lock
-                className="h-4 w-4 shrink-0 text-slate-500"
-                aria-label="No editable"
-              />
-            </div>
-            <p className="mt-1.5 text-xs text-slate-600">
-              Con el trabajo en ejecución no se puede cambiar de equipo.
+              Solo aparece el equipo que atiende esta categoría.
             </p>
           </div>
         )}

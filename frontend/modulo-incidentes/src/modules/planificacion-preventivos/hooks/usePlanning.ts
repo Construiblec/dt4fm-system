@@ -105,11 +105,10 @@ export const useExecution = (id: number) =>
       query.state.data?.status === "running" ? 2_000 : false,
   });
 
-/** Personas del equipo de trabajo, para elegir al responsable. */
-export const useTeamMembers = (teamId: number | null | undefined) =>
+/** Personas de mantenimiento, para elegir al responsable. */
+export const useTeamMembers = () =>
   useQuery({
-    queryKey: [...PLANNING_KEY, "team", teamId],
-    queryFn: async () => (await listAssignees(teamId as number)).data,
-    enabled: teamId != null,
+    queryKey: [...PLANNING_KEY, "team"],
+    queryFn: async () => (await listAssignees()).data,
     staleTime: 5 * 60_000,
   });

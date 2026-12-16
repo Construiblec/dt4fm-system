@@ -54,15 +54,16 @@ describe('PreventiveExecutionService al arrancar', () => {
         new Error('relation "preventive_execution_item" does not exist'),
       );
     const service = new PreventiveExecutionService(
-      ...([{}, {}, {}, {}, { update: missing }, { update: missing }, {}] as [
-        never,
-        never,
-        never,
-        never,
-        never,
-        never,
-        never,
-      ]),
+      ...([
+        {},
+        {},
+        {},
+        {},
+        { update: missing },
+        { update: missing },
+        {},
+        {},
+      ] as [never, never, never, never, never, never, never, never]),
     );
 
     await expect(service.onApplicationBootstrap()).resolves.toBeUndefined();

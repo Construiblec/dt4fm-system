@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Assignee } from "@/modules/supervisor-mantenimiento/types/SupervisedMaintenance";
-import { groupAssignees, teamsOf } from "./assigneeGroups";
+import { groupAssignees } from "./assigneeGroups";
 
 const person = (
   id: number,
@@ -42,14 +42,5 @@ describe("groupAssignees", () => {
 
   it("sin empleados no hay grupos", () => {
     expect(groupAssignees([])).toEqual([]);
-  });
-});
-
-describe("teamsOf", () => {
-  it("devuelve equipos únicos ordenados", () => {
-    expect(teamsOf(EMPLOYEES)).toEqual([
-      { id: 10, name: "Equipo 10" },
-      { id: 20, name: "Equipo 20" },
-    ]);
   });
 });

@@ -510,8 +510,14 @@ export class CleaningSupervisionsService {
       );
     }
 
-    const team = await this.tasksGateway.listEmployees(this.cleaningTeamId());
-    const employee = (team.data ?? []).find((e) => e._id === dto.employeeId);
+    const all = await this.tasksGateway.listEmployees();
+    const team = await this.testData.filterByArea(
+      all.data ?? [],
+      'cleaning',
+      await this.testData.canSeeTestData(sessionToken),
+      (e) => ({ id: e._id, teamId: e.Team, teamCode: e._Team_code }),
+    );
+    const employee = team.find((e) => e._id === dto.employeeId);
     if (!employee) {
       throw new BadRequestException(
         'El operario elegido no pertenece al equipo de limpieza',
@@ -1244,14 +1250,6 @@ export class CleaningSupervisionsService {
       throw new ForbiddenException('No tienes acceso a las supervisiones');
     }
     return { kind: 'operator', employeeId };
-  }
-
-  /** `_id` del equipo de operarios de limpieza; sin la variable no se filtra por equipo. */
-  private cleaningTeamId(): number | undefined {
-    const value = Number(
-      this.configService.get<string>('OPENMAINT_CLEANING_TEAM_ID'),
-    );
-    return Number.isInteger(value) && value > 0 ? value : undefined;
   }
 
   private async unitLocation(supervision: SupervisionCard) {

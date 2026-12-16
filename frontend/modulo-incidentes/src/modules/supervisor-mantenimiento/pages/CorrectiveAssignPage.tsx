@@ -21,7 +21,6 @@ import type {
 } from "@/modules/supervisor-mantenimiento/types/SupervisedMaintenance";
 import {
   groupAssignees,
-  teamsOf,
 } from "@/modules/supervisor-mantenimiento/utils/assigneeGroups";
 import { getEmployeeId } from "@/shared/auth/session";
 import { PrioritySelector } from "@/shared/components/PrioritySelector";
@@ -63,9 +62,7 @@ export const CorrectiveAssignPage = () => {
   const [priority, setPriority] = useState<PriorityCode | null>(null);
   const [fecha, setFecha] = useState("");
   const [hora, setHora] = useState("");
-  const [teamId, setTeamId] = useState<number | null>(null);
-  const [teamTouched, setTeamTouched] = useState(false);
-  const [assigneeId, setAssigneeId] = useState<number | null>(null);
+  const [pickedId, setAssigneeId] = useState<number | null>(null);
   const [assetId, setAssetId] = useState("");
   const [notes, setNotes] = useState("");
   const [categories, setCategories] = useState<MaintCategory[]>([]);
@@ -76,16 +73,11 @@ export const CorrectiveAssignPage = () => {
   useEffect(() => {
     Promise.all([
       getMaintenanceDetail("corrective", Number(id)),
-      listAssignees(),
       getCategories(),
     ])
-      .then(([detail, people, categoryList]) => {
+      .then(([detail, categoryList]) => {
         const data = detail.data;
         setMaintenance(data);
-        setEmployees(people.data);
-        const assignable = groupAssignees(people.data, [getEmployeeId()])
-          .flatMap((group) => group.employees)
-          .some((employee) => employee.id === data.assignee?.id);
         setCategories(categoryList);
         setCategoryId(data.category?.id ?? null);
         setSubcategoryId(data.subcategory ? String(data.subcategory.id) : "");
@@ -94,9 +86,8 @@ export const CorrectiveAssignPage = () => {
         setPriority(toPriorityCode(data.priority?.code));
         setFecha(toDateTimeLocal(data.plannedStart).slice(0, 10));
         setHora(toDateTimeLocal(data.plannedStart).slice(11, 16));
-        // Un correctivo reabierto vuelve con su responsable: se propone el mismo
-        // si sigue siendo asignable (no proveedor ni el propio supervisor).
-        setAssigneeId(assignable ? (data.assignee?.id ?? null) : null);
+        // Un correctivo reabierto vuelve con su responsable: se propone el mismo.
+        setAssigneeId(data.assignee?.id ?? null);
         setAssetId(data.asset ? String(data.asset.id) : "");
       })
       .catch((err) =>
@@ -110,14 +101,36 @@ export const CorrectiveAssignPage = () => {
       .finally(() => setAssetsLoading(false));
   }, [id]);
 
-  // El rol no lee la clase `Team`: los equipos salen de las fichas de empleado
-  const teams = useMemo(() => teamsOf(employees), [employees]);
+  // Quién puede atender depende de la categoría elegida.
+  useEffect(() => {
+    let current = true;
+    listAssignees(categoryId ?? undefined)
+      .then((people) => {
+        if (current) setEmployees(people.data);
+      })
+      .catch((err) => {
+        if (current) {
+          setError(
+            getApiErrorMessage(err, "No se pudieron cargar los empleados"),
+          );
+        }
+      });
+    return () => {
+      current = false;
+    };
+  }, [categoryId]);
 
   const selfId = getEmployeeId();
   const groups = useMemo(
     () => groupAssignees(employees, [selfId]),
     [employees, selfId],
   );
+  // Solo vale si sigue en la lista (área de la categoría, ni proveedor ni uno mismo).
+  const assigneeId = groups.some((group) =>
+    group.employees.some((employee) => employee.id === pickedId),
+  )
+    ? pickedId
+    : null;
 
   const assetOptions = useMemo(
     () => [
@@ -175,7 +188,6 @@ export const CorrectiveAssignPage = () => {
       setError(null);
       const response = await assignMaintenance("corrective", maintenance.id, {
         assigneeId,
-        ...(teamId !== null ? { teamId } : {}),
         priority: priority ?? undefined,
         categoryId: category?.id,
         subcategoryId: subcategory?.id,
@@ -317,22 +329,16 @@ export const CorrectiveAssignPage = () => {
             <FormField
               label="Responsable"
               htmlFor="assignAssignee"
-              help="Puedes elegir a cualquier persona de la empresa."
+              help="Solo aparece el equipo que atiende esta categoría."
             >
               <select
                 id="assignAssignee"
                 value={assigneeId ?? ""}
-                onChange={(event) => {
-                  const next = event.target.value
-                    ? Number(event.target.value)
-                    : null;
-                  setAssigneeId(next);
-                  // Se propone su equipo solo si la orden no tiene y no se eligió uno
-                  const picked = employees.find((e) => e.id === next);
-                  if (!teamTouched && !maintenance.team && picked?.team) {
-                    setTeamId(picked.team.id);
-                  }
-                }}
+                onChange={(event) =>
+                  setAssigneeId(
+                    event.target.value ? Number(event.target.value) : null,
+                  )
+                }
                 className={formInputClass}
               >
                 <option value="">Selecciona una persona…</option>
@@ -344,35 +350,6 @@ export const CorrectiveAssignPage = () => {
                       </option>
                     ))}
                   </optgroup>
-                ))}
-              </select>
-            </FormField>
-
-            <FormField
-              label="Equipo de trabajo"
-              htmlFor="assignTeam"
-              note="opcional"
-            >
-              <select
-                id="assignTeam"
-                value={teamId ?? ""}
-                onChange={(event) => {
-                  setTeamTouched(true);
-                  setTeamId(
-                    event.target.value ? Number(event.target.value) : null,
-                  );
-                }}
-                className={formInputClass}
-              >
-                <option value="">
-                  {maintenance.team
-                    ? `Mantener equipo actual (${maintenance.team.name})`
-                    : "Mantener equipo actual"}
-                </option>
-                {teams.map((team) => (
-                  <option key={team.id} value={team.id}>
-                    {team.name}
-                  </option>
                 ))}
               </select>
             </FormField>

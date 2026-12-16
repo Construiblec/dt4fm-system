@@ -119,7 +119,7 @@ export type ListResponse = {
 export type AssigneesResponse = {
   success: boolean;
   data: Assignee[];
-  meta: { total: number };
+  meta: { total: number; supplierIds: number[] };
 };
 
 /** Foto de evidencia; `dataUrl` viene en base64 y se pinta tal cual. */
@@ -145,8 +145,6 @@ export type AssignPayload = {
   assigneeId: number;
   /** Código estable (`Critical|High|Medium|Low`). Solo correctivos */
   priority?: string;
-  /** Se ignora en preventivo: `Team` no es escribible en su flujo */
-  teamId?: number;
   plannedStart?: string;
   /** Equipo intervenido. Solo correctivos y opcional */
   assetId?: number;

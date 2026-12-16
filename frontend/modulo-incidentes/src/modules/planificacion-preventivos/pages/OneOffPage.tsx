@@ -54,7 +54,6 @@ export const OneOffPage = () => {
   const [picked, setPicked] = useState<number[]>([]);
   const [checklistId, setChecklistId] = useState<number | null>(null);
   const [reason, setReason] = useState("");
-  const [teamId, setTeamId] = useState<number | null>(null);
   const [assigneeId, setAssigneeId] = useState<number | null>(null);
   const [fecha, setFecha] = useState(start.fecha);
   const [hora, setHora] = useState(start.hora);
@@ -67,7 +66,7 @@ export const OneOffPage = () => {
   const picker = useCandidates({ siteId, kind, groupId });
   const { catalogs, spaceGroup } = picker;
   const checklists = useChecklists();
-  const members = useTeamMembers(teamId);
+  const members = useTeamMembers();
   const selected = new Set(picked);
   const effectiveGroupId =
     kind === "asset" ? groupId : (spaceGroup?.id ?? null);
@@ -83,7 +82,6 @@ export const OneOffPage = () => {
     selected.size === 0 && `Elige al menos un ${NOUNS[kind].one}.`,
     selected.size > MAX_TARGETS && `Como máximo ${MAX_TARGETS} por vez.`,
     !checklistId && "Elige el checklist.",
-    !teamId && "Elige el equipo de trabajo.",
     !assigneeId && "Elige el responsable.",
     plannedStartProblem(fecha, hora),
     !dueDate && "Elige la fecha límite.",
@@ -106,7 +104,6 @@ export const OneOffPage = () => {
         siteId: siteId as number,
         groupId: effectiveGroupId as number,
         checklistId: checklistId as number,
-        teamId: teamId as number,
         targets: picked.map((id) => ({ type: kind, id })),
         assigneeId: assigneeId as number,
         plannedStart: new Date(`${fecha}T${hora}`).toISOString(),
@@ -249,40 +246,17 @@ export const OneOffPage = () => {
 
           <Card title="Quién y cuándo">
             <div className="grid gap-4 md:grid-cols-2">
-              <Field label="Equipo de trabajo" htmlFor="oneoff-team" required>
-                <select
-                  id="oneoff-team"
-                  value={teamId ?? ""}
-                  onChange={(e) => {
-                    setTeamId(Number(e.target.value) || null);
-                    setAssigneeId(null);
-                  }}
-                  className={inputClass(tried && !teamId)}
-                >
-                  <option value="">Elige un equipo</option>
-                  {(catalogs.data?.teams ?? []).map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.name}
-                    </option>
-                  ))}
-                </select>
-              </Field>
               <Field label="Responsable" htmlFor="oneoff-assignee" required>
                 <select
                   id="oneoff-assignee"
                   value={assigneeId ?? ""}
-                  disabled={!teamId}
                   onChange={(e) =>
                     setAssigneeId(Number(e.target.value) || null)
                   }
                   className={inputClass(tried && !assigneeId)}
                 >
                   <option value="">
-                    {!teamId
-                      ? "Elige antes el equipo"
-                      : members.isLoading
-                        ? "Cargando…"
-                        : "Elige una persona"}
+                    {members.isLoading ? "Cargando…" : "Elige una persona"}
                   </option>
                   {(members.data ?? []).map((m) => (
                     <option key={m.id} value={m.id}>

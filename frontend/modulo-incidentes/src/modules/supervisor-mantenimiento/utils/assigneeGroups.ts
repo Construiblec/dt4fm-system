@@ -40,14 +40,3 @@ export const groupAssignees = (
       return a.label.localeCompare(b.label, "es");
     });
 };
-
-/** Equipos presentes en las fichas, ordenados por nombre. */
-export const teamsOf = (employees: Assignee[]) => {
-  const byId = new Map<number, string>();
-  employees.forEach((e) => {
-    if (e.team) byId.set(e.team.id, e.team.name);
-  });
-  return [...byId.entries()]
-    .map(([id, name]) => ({ id, name }))
-    .sort((a, b) => a.name.localeCompare(b.name, "es"));
-};

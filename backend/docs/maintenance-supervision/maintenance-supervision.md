@@ -141,13 +141,12 @@ El modal lo decidía por **modo** —«si es reasignar, el equipo está bloquead
 dos de los tres pasos donde se ofrece reasignar. Ahora el selector aparece donde openMAINT lo
 permite y el candado solo donde de verdad lo hay.
 
-`updateAssignee` acompaña: acepta `teamId` en esos pasos, lo ignora con un aviso en el log fuera de
-ellos y, sin `teamId`, escribe el equipo del nuevo cesionario. Se puede asignar a cualquier
-empleado que no sea proveedor: ya no se exige que sea del mismo equipo.
+### Quién sale al asignar
 
-> El selector de equipo solo se pinta donde existe, así que el botón de guardar **no puede exigir
-> `teamId` en los demás casos**: no habría ningún control con el que rellenarlo y quedaría gris sin
-> salida. Es lo que pasaba al asignar un preventivo.
+No se elige equipo. La lista trae solo el área de la categoría (`AREA_TEAM_CODES`): Limpieza
+(`LIM`), los equipos `Limp` y `Multi`; el resto y los preventivos, `Mant` y `Multi`. Lo marcado
+`IsTest` sale en ambas, solo para usuarios de prueba. El backend vuelve a comprobar el área al
+asignar, y el equipo de la orden pasa a ser el del responsable donde `Team` es escribible.
 
 ### Todo botón bloqueado dice por qué
 
@@ -350,7 +349,7 @@ Base `/maintenance-supervision`. Cabeceras: `authorization` (sesión openMAINT) 
 | GET | `/corrective` · `/preventive` | `?status=&assigned=&limit=10&offset=0`. `meta.unassigned` en ambos; `meta.pendingReview` solo en correctivo. En preventivo, además `?from=&to=` (§4 bis) |
 | GET | `/:kind/:id` | Detalle en solo lectura |
 | GET | `/:kind/:id/attachments` | Evidencia fotográfica, ya en base64 |
-| GET | `/assignees?teamId=` | `isSupplier` sale de la subclase de la ficha |
+| GET | `/assignees?categoryId=` | `isSupplier` sale de la subclase de la ficha |
 | POST | `/corrective/:id/assign` | `CM02-Advance` con Assignee + Team + ExpExecStartDate; **exige inicio previsto** |
 | POST | `/corrective/:id/reject` | `CM02-Reject`; motivo obligatorio |
 | POST | `/preventive/:id/assign` | `PM01-Advance`; **solo Assignee** |
